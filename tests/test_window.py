@@ -1,0 +1,252 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QSlider
+
+from launchpad_macro.layout import Store
+from launchpad_macro.midi import Controller
+from launchpad_macro.settings import Settings, SettingsDialog
+from launchpad_macro.window import RecordButton, Window, WindowPicker
+
+from .test_app import Base, FakeLaunchpad, until
+
+MINI = ["LPMiniMK3 MIDI", "MIDIIN2 (LPMiniMK3 MIDI)"], ["LPMiniMK3 MIDI", "MIDIOUT2 (LPMiniMK3 MIDI)"]
+
+
+class WindowTest(Base):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setStyle("Fusion")
+
+    def setUp(self):
+        super().setUp()
+        self.midi = FakeLaunchpad(*MINI)
+        self.controller = Controller(self.engine, lambda: self.midi)
+        self.settings = Settings(self.path.with_name("settings.json"))
+        self.window = Window(self.store, self.engine, self.controller, self.settings)
+        self.window.show()
+        self.addCleanup(self.window.deleteLater)
+        self.addCleanup(self.window.timer.stop)
+
+    def click_pad(self, x, y):
+        QTest.mouseClick(self.window.board.pads[x, y], Qt.MouseButton.LeftButton)
+
+    def test_build_a_macro_and_press_it_on_the_launchpad(self):
+        w = self.window
+        self.controller.start()
+        self.addCleanup(self.controller.close)
+        self.click_pad(4, 3)
+        QTest.keyClicks(w.label, "Save all")
+        w.add_step("hotkey")
+        record = w.scroll.widget().findChild(RecordButton)
+        record.click()
+        QTest.keyClick(record, Qt.Key.Key_S,
+                       Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        self.assertFalse(record.isChecked())
+        w.add_step("delay")
+        w.add_step("text")
+        w.scroll.widget().findChild(QPlainTextEdit).setPlainText("hello ä")
+        w.set_color("#22c55e")
+        QTest.qWait(400)
+        saved = self.store.pads(0)["4,3"]
+        self.assertEqual((saved["label"], saved["color"]), ("Save all", "#22c55e"))
+        self.assertEqual([s["value"] for s in saved["steps"]], ["ctrl+shift+s", 0.5, "hello ä"])
+        self.assertTrue(until(lambda: self.controller.model))
+        self.midi.queue.append([0x90, 65, 90])
+        self.assertTrue(until(lambda: self.keys.log))
+        QTest.qWait(80)
+        self.assertTrue(w.board.pads[4, 3].live)
+        self.assertIn("Mini MK3", w.device.text())
+        if os.environ.get("SCREENSHOT"):
+            w.grab().save(os.environ["SCREENSHOT"])
+        self.assertTrue(until(lambda: ("type", "hello ä") in self.keys.log))
+
+    def test_bad_hotkey_is_not_lost_or_saved(self):
+        w = self.window
+        self.click_pad(0, 8)
+        w.add_step("hotkey")
+        QTest.keyClicks(w.scroll.widget().findChild(QLineEdit), "banana")
+        self.click_pad(1, 8)
+        self.assertEqual(w.selected, (0, 8))
+        self.assertIn("Unknown key: banana", w.status.text())
+        self.assertNotIn("0,8", self.store.pads(0))
+        w.clear()
+        self.click_pad(1, 8)
+        self.assertEqual(w.selected, (1, 8))
+
+    def test_pages_swap_copy_and_steps(self):
+        w = self.window
+        w.swap((0, 1), (7, 7))
+        self.assertEqual(self.store.pads(0)["7,7"]["label"], "Previous")
+        w.copy()
+        w.add_page()
+        self.assertEqual((self.engine.page, w.tabs.count(), w.tabs.currentIndex()), (1, 2, 1))
+        self.click_pad(0, 1)
+        w.paste()
+        w.tabs.setCurrentIndex(0)
+        self.assertEqual(self.engine.page, 0)
+        self.assertEqual(self.store.pads(1)["0,1"]["label"], "Previous")
+        self.assertNotIn("0,1", self.store.pads(0))
+        self.click_pad(0, 5)
+        for kind in ("open", "sound", "stop_sounds", "mouse", "delay", "page", "text"):
+            w.add_step(kind)
+        self.assertTrue(w.save())
+        w.set_mode("hold")
+        self.assertIn("Hold works only", w.status.text())
+        self.assertEqual(w.pad["mode"], "once")
+        self.engine.set_page(1)     # as when a macro switches page
+        QTest.qWait(120)
+        self.assertEqual(w.tabs.currentIndex(), 1)
+
+    def test_page_switch_from_a_pad_saves_the_edit_to_the_old_page(self):
+        self.store.add_page("B")
+        self.window.show_pages()
+        self.click_pad(0, 6)
+        QTest.keyClicks(self.window.label, "Old")
+        self.engine.set_page(1)
+        QTest.qWait(120)
+        self.assertEqual(self.store.pads(0)["0,6"]["label"], "Old")
+        self.assertNotIn("0,6", self.store.pads(1))
+
+    def test_sound_outputs(self):
+        dialog = SettingsDialog(self.window, self.settings, self.sounds)
+        self.assertEqual((dialog.first.currentText(), dialog.second.currentText()),
+                         ("Windows default", "None"))
+        for box, name in ((dialog.first, "Speakers"), (dialog.second, "Headset")):
+            box.setCurrentIndex(box.findText(name))
+            box.activated.emit(box.currentIndex())
+        self.assertEqual(self.sounds.log, [("devices", "Speakers", None),
+                                           ("devices", "Speakers", "Headset")])
+        saved = Settings(self.settings.path)
+        self.assertEqual((saved.sound_device, saved.second_device), ("Speakers", "Headset"))
+        if os.environ.get("SCREENSHOT"):
+            dialog.show()
+            dialog.grab().save(os.environ["SCREENSHOT"] + ".settings.png")
+
+    def test_missing_sound_device_stays_chosen(self):
+        self.settings.sound_device = "Old DAC"
+        dialog = SettingsDialog(self.window, self.settings, self.sounds)
+        self.assertEqual(dialog.first.currentText(), "Old DAC (not connected)")
+        self.assertEqual(dialog.second.currentText(), "None")
+
+    def test_volume_slider(self):
+        w = self.window
+        self.click_pad(2, 5)
+        w.add_step("sound")
+        w.fields[-1].setFocus()
+        QTest.keyClicks(w.fields[-1], "a.wav")
+        w.scroll.widget().findChild(QSlider).setValue(40)
+        self.assertTrue(w.save())
+        if os.environ.get("SCREENSHOT"):
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".volume.png")
+        self.engine.press(2, 5)
+        self.idle()
+        self.assertEqual(self.sounds.log, [("a.wav", 40)])
+
+    def test_copy_and_paste_keys(self):
+        w, ctrl = self.window, Qt.KeyboardModifier.ControlModifier
+        w.activateWindow()
+        self.assertTrue(QTest.qWaitForWindowActive(w))
+        self.click_pad(0, 5)
+        QTest.keyClick(w.board.pads[0, 5], Qt.Key.Key_V, ctrl)      # nothing copied yet
+        self.assertFalse(w.unsaved)
+        self.click_pad(0, 1)
+        QTest.keyClick(w.board.pads[0, 1], Qt.Key.Key_C, ctrl)
+        for x in (3, 7):
+            self.click_pad(x, 1)
+            QTest.keyClick(w.board.pads[x, 1], Qt.Key.Key_V, ctrl)
+            self.assertTrue(w.save())
+            self.assertEqual(self.store.pads(0)[f"{x},1"], self.store.pads(0)["0,1"])
+        # In a text field the same keys copy and paste text.
+        self.click_pad(0, 6)
+        w.label.setFocus()
+        QTest.keyClicks(w.label, "Hi")
+        w.label.selectAll()
+        QTest.keyClick(w.label, Qt.Key.Key_C, ctrl)
+        w.label.end(False)
+        QTest.keyClick(w.label, Qt.Key.Key_V, ctrl)
+        self.assertEqual((w.label.text(), w.pad["steps"]), ("HiHi", []))
+        self.assertEqual(w.clip["label"], "Previous")
+
+    def test_window_step(self):
+        w = self.window
+        self.click_pad(5, 5)
+        w.add_step("window")
+        w.add_step("text")
+        self.assertTrue(w.save())       # an unfinished step is fine, it does nothing
+        pick = w.scroll.widget().findChild(WindowPicker)
+        self.assertEqual(pick.currentText(), "Choose a window…")
+        pick.showPopup()
+        names = [pick.itemText(i) for i in range(pick.count())]
+        self.assertEqual(names[1:], ["Discord  –  #general - Discord",
+                                     "chrome  –  News - Google Chrome", "Calculator"])
+        pick.hidePopup()
+        for row, value, title in ((1, "Discord.exe", ""),
+                                  (3, "ApplicationFrameHost.exe", "Calculator")):
+            pick.setCurrentIndex(row)
+            pick.activated.emit(row)
+            self.assertTrue(w.save())
+            self.assertEqual(self.store.pads(0)["5,5"]["steps"][0],
+                             {"type": "window", "value": value, "title": title})
+        pick.setCurrentIndex(1)
+        pick.activated.emit(1)
+        w.show_steps()
+        self.assertEqual(w.scroll.widget().findChild(WindowPicker).currentText(), "Discord")
+        if os.environ.get("SCREENSHOT"):
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".window.png")
+
+    def key(self, xy, key):
+        QTest.keyClick(self.window.board.pads[xy], key, Qt.KeyboardModifier.ControlModifier)
+
+    def test_cut_and_undo_keys(self):
+        w = self.window
+        w.activateWindow()
+        self.assertTrue(QTest.qWaitForWindowActive(w))
+        start = self.store.data
+        self.click_pad(0, 5)
+        self.key((0, 5), Qt.Key.Key_Z)
+        self.assertEqual(w.status.text(), "Nothing to undo")
+        self.key((0, 5), Qt.Key.Key_X)              # an empty pad: nothing to cut
+        self.assertIsNone(w.clip)
+        self.click_pad(0, 1)
+        self.key((0, 1), Qt.Key.Key_X)
+        self.assertNotIn("0,1", self.store.pads(0))
+        self.click_pad(6, 1)                        # paste over another pad
+        self.key((6, 1), Qt.Key.Key_V)
+        self.assertEqual(self.store.pads(0)["6,1"]["label"], "Previous")
+        self.click_pad(3, 3)
+        self.key((3, 3), Qt.Key.Key_Z)
+        self.assertEqual(self.store.pads(0)["6,1"]["label"], "Mute")
+        self.assertEqual((w.selected, w.pad["label"]), ((6, 1), "Mute"))
+        self.key((6, 1), Qt.Key.Key_Z)
+        self.assertEqual(self.store.data, start)
+        self.assertEqual(w.selected, (0, 1))
+
+    def test_undo_typing_pages_and_bad_edits(self):
+        w = self.window
+        start = self.store.data
+        self.click_pad(0, 1)
+        for letter in "abc":                        # saved in between, undone in one go
+            QTest.keyClicks(w.label, letter)
+            w.save()
+        w.undo()
+        self.assertEqual(self.store.data, start)
+        w.swap((0, 1), (7, 7))
+        w.add_page()
+        w.undo()
+        self.assertEqual((w.tabs.count(), self.engine.page), (1, 0))
+        w.undo()
+        self.assertEqual(self.store.data, start)
+        self.click_pad(0, 1)
+        w.pad["steps"][0]["value"] = "banana"
+        w.touch()
+        w.undo()
+        self.assertEqual((w.pad["steps"][0]["value"], w.unsaved), ("previous_track", False))
+        self.assertEqual(self.store.data, start)
+        self.assertEqual(Store(self.path).data, start)
