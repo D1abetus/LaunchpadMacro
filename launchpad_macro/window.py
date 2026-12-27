@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSystemTrayIcon,
     QToolButton, QVBoxLayout, QWidget)
 
+from . import __version__
 from .layout import MAX_PAGES, MAX_PROFILES, clean_layout
 from .lights import light
 from .settings import SettingsDialog
@@ -358,6 +359,7 @@ class Window(QMainWindow):
         self.device = QLabel()
         self.device.setMinimumWidth(1)      # so its text doesn't limit how small the window gets
         bar.addWidget(self.device, 1)
+        bar.addWidget(QLabel(f"Version {__version__}", objectName="dim"))
         bar.addWidget(button("Stop all macros", self.engine.stop_all,
                              "Also gives every pad its own colour and light mode back"))
         self.stealth = button("Stealth", self.engine.toggle_stealth,
