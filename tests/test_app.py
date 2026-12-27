@@ -1,3 +1,4 @@
+import json
 import tempfile
 import time
 import unittest
@@ -6,7 +7,7 @@ from pathlib import Path
 from launchpad_macro import devices
 from launchpad_macro.engine import Engine
 from launchpad_macro.keys import LogInput, parse_hotkey
-from launchpad_macro.layout import Store, clean_layout
+from launchpad_macro.layout import Store, clean_layout, open_pages
 from launchpad_macro.lights import light
 from launchpad_macro.midi import PADS, Controller
 from launchpad_macro.windows import OpenWindow, find
@@ -98,7 +99,10 @@ class Base(unittest.TestCase):
     def pad(self, mode, *steps, x=0, y=1, page=0):
         pad = {"label": "t", "color": "#ff8000", "mode": mode,
                "steps": [{"type": t, "value": v} for t, v in steps]}
-        self.store.edit(lambda d: d["pages"][page]["pads"].update({f"{x},{y}": pad}))
+        self.store.edit(lambda d: open_pages(d)[page]["pads"].update({f"{x},{y}": pad}))
+
+    def color(self, x=0, y=1):
+        return "#%02x%02x%02x" % self.engine.colors()[x, y]
 
     def idle(self):
         self.assertTrue(until(lambda: not self.engine.runs))
@@ -216,7 +220,7 @@ class Macros(Base):
         self.idle()
 
     def test_page_change_while_held(self):
-        self.store.edit(lambda d: d["pages"].append({"name": "2", "pads": {}}))
+        self.store.edit(lambda d: open_pages(d).append({"name": "2", "pads": {}}))
         self.pad("hold", ("hotkey", "w"))
         self.engine.press(0, 1)
         self.engine.set_page(1)
@@ -244,9 +248,6 @@ class Macros(Base):
         self.idle()
         self.assertEqual(self.desktop.active, [2, 3])
 
-    def color(self, x=0, y=1):
-        return "#%02x%02x%02x" % self.engine.colors()[x, y]
-
     def tap(self, x=0, y=1):
         self.engine.press(x, y)
         self.engine.release(x, y)
@@ -259,7 +260,7 @@ class Macros(Base):
         self.tap()
         self.assertEqual(self.color(), "#ff8000")
         self.tap()
-        self.store.edit(lambda d: d["pages"][0]["pads"]["0,1"].update(color="#00ff00"))
+        self.store.edit(lambda d: open_pages(d)[0]["pads"]["0,1"].update(color="#00ff00"))
         self.assertEqual(self.color(), "#00ff00")       # editing the pad resets it
         self.assertEqual(self.store.pads(0)["0,1"]["steps"][1]["value"], "#FF0000")
 
@@ -276,7 +277,7 @@ class Macros(Base):
 
     def test_change_light_mode_and_back(self):
         self.pad("once", ("text", "m"))
-        self.store.edit(lambda d: d["pages"][0]["pads"]["0,1"]["steps"].append(
+        self.store.edit(lambda d: open_pages(d)[0]["pads"]["0,1"]["steps"].append(
             {"type": "color", "value": "#ff8000", "effect": "pulse"}))
         slot, pad = (0, 0, 1), self.store.pads(0)["0,1"]
         self.tap()
@@ -327,7 +328,7 @@ class Storage(Base):
     def test_sounds_saved_before_volumes_play_at_full(self):
         data = clean_layout({"pages": [{"pads": {"0,1": {"steps": [
             {"type": "sound", "value": "a.wav"}]}}}]})
-        self.assertEqual(data["pages"][0]["pads"]["0,1"]["steps"][0]["volume"], 100)
+        self.assertEqual(open_pages(data)[0]["pads"]["0,1"]["steps"][0]["volume"], 100)
 
     def test_damaged_file_is_kept(self):
         self.path.write_text("{oops", "utf-8")
@@ -386,6 +387,34 @@ class Pages(Base):
         with self.assertRaises(ValueError):
             self.store.delete_page(0)       # the last page has to stay
         self.assertEqual(self.store.data, before)
+
+    def test_old_layout_becomes_the_first_profile(self):
+        pages = self.store.pages
+        self.path.write_text(json.dumps({"version": 1, "pages": pages}), "utf-8")
+        store = Store(self.path)
+        self.assertEqual((store.warning, store.pages), ("", pages))
+        self.assertEqual([p["name"] for p in store.data["profiles"]], ["Default"])
+
+    def test_profiles_are_separate(self):
+        first = self.store.pages
+        self.store.add_page("B")
+        self.engine.set_page(1)
+        self.engine.change_profile(self.store.add_profile, "Games")
+        self.assertEqual((self.engine.page, self.store.pads(0)), (0, {}))
+        self.pad("toggle", ("color", "#0000ff"), ("delay", 5))
+        self.engine.press(0, 1)
+        self.assertTrue(until(lambda: self.color() == "#0000ff"))
+        self.engine.change_profile(self.store.open_profile, 0)
+        self.idle()                                     # its macro was stopped
+        self.assertEqual(self.store.pages[0], first[0])
+        self.assertEqual(Store(self.path).data, self.store.data)
+        self.engine.change_profile(self.store.open_profile, 1)
+        self.assertEqual(self.color(), "#ff8000")
+        with self.assertRaises(ValueError):
+            self.store.open_profile(2)
+        self.store.delete_profile()
+        with self.assertRaises(ValueError):
+            self.store.delete_profile()                 # the last profile has to stay
 
     def test_delete_page_keeps_links(self):
         self.store.add_page("B")

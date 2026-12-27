@@ -21,6 +21,13 @@ Windows usually lets only one program use a MIDI device at a time.
 Mini MK3, X, Pro MK3, MK2, Pro, and the original Launchpad / Mini / S (these
 show only red, green and mixes of the two).
 
+## Profiles
+
+The list at the left of the top bar switches between profiles. Each profile has its own
+pages and pads, for example one for games and one for streaming. The **Profile** menu next
+to it adds, duplicates, renames and deletes them. Switching stops running macros.
+**Export** and **Import** cover all profiles.
+
 ## Copying, cutting and undoing
 
 Click a pad and press Ctrl+C (copy) or Ctrl+X (cut), then click another pad and press

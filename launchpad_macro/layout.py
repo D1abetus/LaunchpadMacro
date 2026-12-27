@@ -16,6 +16,7 @@ STEP_TYPES = ("hotkey", "text", "open", "sound", "stop_sounds", "mouse", "delay"
               "window", "color")
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_PAGES = 16
+MAX_PROFILES = 16
 MAX_UNDO = 100
 MERGE_TIME = 1.5    # seconds; quick edits of one pad are undone together
 
@@ -109,10 +110,9 @@ def pad_key(x, y):
     return f"{x},{y}"
 
 
-def clean_layout(data):
-    pages = data.get("pages") if isinstance(data, dict) else None
+def clean_pages(pages):
     if not isinstance(pages, list) or not 1 <= len(pages) <= MAX_PAGES:
-        raise ValueError(f"A layout needs 1 to {MAX_PAGES} pages")
+        raise ValueError(f"A profile needs 1 to {MAX_PAGES} pages")
     out = []
     for page in pages:
         if not isinstance(page, dict) or not isinstance(page.get("pads", {}), dict):
@@ -123,7 +123,31 @@ def clean_layout(data):
                 raise ValueError(f"No such pad: {key}")
             pads[pad_key(*map(int, key.split(",")))] = clean_pad(pad)
         out.append({"name": _text(page.get("name", "Page"), "Page name", 40), "pads": pads})
-    return {"version": 1, "pages": out}
+    return out
+
+
+def clean_layout(data):
+    if not isinstance(data, dict):
+        raise ValueError("A layout must be an object")
+    # Files from before 0.9.0 have only pages, which become the first profile.
+    profiles = data.get("profiles", [{"name": "Default", "pages": data.get("pages")}])
+    if not isinstance(profiles, list) or not 1 <= len(profiles) <= MAX_PROFILES:
+        raise ValueError(f"A layout needs 1 to {MAX_PROFILES} profiles")
+    out = []
+    for profile in profiles:
+        if not isinstance(profile, dict):
+            raise ValueError("A profile is damaged")
+        out.append({"name": _text(profile.get("name", "Profile"), "Profile name", 40),
+                    "pages": clean_pages(profile.get("pages"))})
+    index = data.get("profile", 0)
+    if type(index) is not int or not 0 <= index < len(out):
+        index = 0
+    return {"version": 2, "profile": index, "profiles": out}
+
+
+def open_pages(data):
+    """The pages of the open profile."""
+    return data["profiles"][data["profile"]]["pages"]
 
 
 def starter_layout():
@@ -206,12 +230,43 @@ class Store:
             self.last_edit = 0
             return where
 
+    @property
+    def pages(self):
+        """The pages of the open profile."""
+        return open_pages(self.data)
+
+    def open_profile(self, index):
+        """Switching isn't a change that undo takes back."""
+        with self.lock:
+            if not 0 <= index < len(self.data["profiles"]):
+                raise ValueError("That profile does not exist")
+            self._commit({**self.data, "profile": index})
+            self.last_edit = 0
+
+    def add_profile(self, name, duplicate=False):
+        """Add a profile and open it. It is empty or a copy of the open one."""
+        def change(data):
+            pages = open_pages(data) if duplicate else [{"name": "Main", "pads": {}}]
+            data["profiles"].append({"name": name, "pages": pages})
+            data["profile"] = len(data["profiles"]) - 1
+        self.edit(change)
+
+    def rename_profile(self, name):
+        self.edit(lambda d: d["profiles"][d["profile"]].update(name=name))
+
+    def delete_profile(self):
+        """Delete the open profile and open the one before it."""
+        def change(data):
+            del data["profiles"][data["profile"]]
+            data["profile"] = max(0, data["profile"] - 1)
+        self.edit(change)
+
     def set_pad(self, page, x, y, pad, merge=False):
         """Save one pad. None clears it."""
         key = pad_key(x, y)
 
         def change(data):
-            pads = data["pages"][page]["pads"]
+            pads = open_pages(data)[page]["pads"]
             if pad is None:
                 pads.pop(key, None)
             else:
@@ -223,7 +278,7 @@ class Store:
         a, b = pad_key(*a), pad_key(*b)
 
         def change(data):
-            pads = data["pages"][page]["pads"]
+            pads = open_pages(data)[page]["pads"]
             first, second = pads.pop(a, None), pads.pop(b, None)
             if first:
                 pads[b] = first
@@ -232,16 +287,17 @@ class Store:
         self.edit(change, where)
 
     def add_page(self, name):
-        self.edit(lambda d: d["pages"].append({"name": name, "pads": {}}))
+        self.edit(lambda d: open_pages(d).append({"name": name, "pads": {}}))
 
     def rename_page(self, page, name):
-        self.edit(lambda d: d["pages"][page].update(name=name))
+        self.edit(lambda d: open_pages(d)[page].update(name=name))
 
     def delete_page(self, gone):
         def change(data):
-            del data["pages"][gone]
+            pages = open_pages(data)
+            del pages[gone]
             # Keep "go to page" steps pointing at the same pages as before.
-            for page in data["pages"]:
+            for page in pages:
                 for pad in page["pads"].values():
                     pad["steps"] = [s for s in pad["steps"]
                                     if s["type"] != "page" or s["value"] != gone]
@@ -252,5 +308,5 @@ class Store:
 
     def pads(self, page):
         with self.lock:
-            pages = self.data["pages"]
+            pages = self.pages
             return pages[page]["pads"] if page < len(pages) else {}

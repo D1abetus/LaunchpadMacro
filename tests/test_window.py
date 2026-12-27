@@ -6,9 +6,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QSlider
+from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QSlider
 
-from launchpad_macro.layout import Store
+from launchpad_macro.layout import Store, open_pages
 from launchpad_macro.widgets import Combo
 from launchpad_macro.midi import Controller
 from launchpad_macro.settings import Settings, SettingsDialog
@@ -312,3 +312,50 @@ class WindowTest(Base):
             w.grab().save(os.environ["SCREENSHOT"] + ".light.png")
         self.click_pad(1, 1)
         self.assertEqual(w.effect.currentData(), "steady")
+
+    def test_profiles(self):
+        w, start = self.window, self.store.pages
+
+        def names():
+            return [w.profile.itemText(i) for i in range(w.profile.count())]
+
+        def ask(answer, action, *args):
+            with mock.patch("launchpad_macro.window.QInputDialog.getText",
+                            return_value=(answer, True)):
+                action(*args)
+        self.assertFalse(w.delete_profile_action.isEnabled())
+        self.click_pad(0, 1)
+        w.copy()
+        ask("Games", w.add_profile)
+        self.assertEqual((names(), w.profile.currentIndex()), (["Default", "Games"], 1))
+        self.assertIsNone(w.board.pads[1, 1].color)
+        w.paste()                                       # pads can be copied across profiles
+        ask("Stream", w.add_profile, True)
+        self.assertEqual(self.store.pads(0)["0,1"]["label"], "Previous")
+        ask("Live", w.rename_profile)
+        self.assertEqual(names(), ["Default", "Games", "Live"])
+        if os.environ.get("SCREENSHOT"):
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".profiles.png")
+        QTest.keyClicks(w.label, "x")                   # saved to the profile it was typed in
+        w.profile.setCurrentIndex(0)
+        w.profile.activated.emit(0)
+        self.assertEqual(self.store.pages, start)
+        self.assertEqual(w.pad["label"], "Previous")
+        self.assertEqual(open_pages({**self.store.data, "profile": 2})[0]["pads"]["0,1"]["label"],
+                         "Previousx")
+        w.undo()                                        # goes to where the change was made
+        self.assertEqual((w.profile.currentText(), w.pad["label"]), ("Live", "Previous"))
+        with mock.patch("launchpad_macro.window.QMessageBox.question",
+                        return_value=QMessageBox.StandardButton.Yes):
+            w.delete_profile()
+        self.assertEqual((names(), w.profile.currentText()), (["Default", "Games"], "Games"))
+        w.undo()
+        self.assertEqual((names(), w.profile.currentText()), (["Default", "Games", "Live"], "Live"))
+        w.add_step("hotkey")
+        w.fields[-1].setText("banana")
+        w.pad["steps"][-1]["value"] = "banana"
+        w.profile.setCurrentIndex(0)
+        w.profile.activated.emit(0)                     # an edit that isn't valid keeps you here
+        self.assertEqual((w.profile.currentText(), self.store.data["profile"]), ("Live", 2))
+        self.assertIn("banana", w.status.text())

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSystemTrayIcon, QTabBar,
     QToolButton, QVBoxLayout, QWidget)
 
-from .layout import MAX_PAGES, clean_layout
+from .layout import MAX_PAGES, MAX_PROFILES, clean_layout
 from .lights import light
 from .settings import SettingsDialog
 from .widgets import Combo
@@ -338,13 +338,27 @@ class Window(QMainWindow):
         outer.setSpacing(12)
 
         bar = QHBoxLayout()
+        self.profile = Combo(accessibleName="Profile",
+                             toolTip="Each profile has its own pages and pads")
+        self.profile.setMinimumWidth(130)
+        self.profile.activated.connect(self.open_profile)
+        bar.addWidget(self.profile)
+        menu_button = QPushButton("Profile")
+        menu = QMenu(menu_button)
+        self.new_profile_action = menu.addAction("New…", self.add_profile)
+        self.copy_profile_action = menu.addAction("Duplicate…", lambda: self.add_profile(True))
+        menu.addAction("Rename…", self.rename_profile)
+        self.delete_profile_action = menu.addAction("Delete", self.delete_profile)
+        menu_button.setMenu(menu)
+        bar.addWidget(menu_button)
         self.device = QLabel()
+        self.device.setMinimumWidth(1)      # so its text doesn't limit how small the window gets
         bar.addWidget(self.device, 1)
         bar.addWidget(button("Reconnect", self.controller.reconnect))
         bar.addWidget(button("Stop all macros", self.engine.stop_all,
                              "Also gives every pad its own colour and light mode back"))
-        bar.addWidget(button("Export…", self.export_layout, "Save the whole layout to a file"))
-        bar.addWidget(button("Import…", self.import_layout, "Replace the layout from a file"))
+        bar.addWidget(button("Export…", self.export_layout, "Save all profiles to a file"))
+        bar.addWidget(button("Import…", self.import_layout, "Replace all profiles from a file"))
         bar.addWidget(button("Settings…", self.open_settings, "Choose where sounds come out"))
         outer.addLayout(bar)
 
@@ -543,11 +557,54 @@ class Window(QMainWindow):
     def dismiss(self):
         self.engine.error = self.controller.error = self.store.warning = ""
 
+    # --- profiles ---------------------------------------------------------
+    def show_profiles(self):
+        profiles = self.store.data["profiles"]
+        self.profile.clear()
+        for i, profile in enumerate(profiles):
+            self.profile.addItem(profile["name"] or f"Profile {i + 1}")
+        self.profile.setCurrentIndex(self.store.data["profile"])
+        for action in (self.new_profile_action, self.copy_profile_action):
+            action.setEnabled(len(profiles) < MAX_PROFILES)
+        self.delete_profile_action.setEnabled(len(profiles) > 1)
+
+    def change_profile(self, change, *args):
+        if self.save() and self.attempt(self.engine.change_profile, change, *args):
+            self.show_pages()
+        else:
+            self.show_profiles()    # the list goes back to the open profile
+
+    def open_profile(self, index):
+        if index != self.store.data["profile"]:
+            self.change_profile(self.store.open_profile, index)
+
+    def add_profile(self, duplicate=False):
+        text = f"{self.profile.currentText()} copy" if duplicate else \
+            f"Profile {self.profile.count() + 1}"
+        name, ok = QInputDialog.getText(
+            self, "Duplicate profile" if duplicate else "New profile", "Profile name:", text=text)
+        if ok:
+            self.change_profile(self.store.add_profile, name.strip()[:40], duplicate)
+
+    def rename_profile(self):
+        name, ok = QInputDialog.getText(self, "Rename profile", "Profile name:",
+                                        text=self.profile.currentText())
+        if ok and self.attempt(self.store.rename_profile, name.strip()[:40]):
+            self.show_profiles()
+
+    def delete_profile(self):
+        answer = QMessageBox.question(
+            self, "Delete profile",
+            f"Delete the profile “{self.profile.currentText()}” with all its pages and pads?")
+        if answer == QMessageBox.StandardButton.Yes:
+            self.change_profile(self.store.delete_profile)
+
     # --- pages ------------------------------------------------------------
     def show_pages(self):
-        """Rebuild the tabs after the list of pages changed."""
+        """Rebuild the tabs after the list of pages or the profile changed."""
+        self.show_profiles()
         self.engine.clamp_page()
-        pages = self.store.data["pages"]
+        pages = self.store.pages
         self.tabs.blockSignals(True)
         while self.tabs.count():
             self.tabs.removeTab(0)
@@ -566,7 +623,7 @@ class Window(QMainWindow):
         self.tick()
 
     def add_page(self):
-        count = len(self.store.data["pages"])
+        count = len(self.store.pages)
         if self.save() and self.attempt(self.store.add_page, f"Page {count + 1}"):
             self.engine.set_page(count)
             self.show_pages()
@@ -574,13 +631,13 @@ class Window(QMainWindow):
     def rename_page(self):
         page = self.engine.page
         name, ok = QInputDialog.getText(self, "Rename page", "Page name:",
-                                        text=self.store.data["pages"][page]["name"])
+                                        text=self.store.pages[page]["name"])
         if ok and self.save() and self.attempt(self.store.rename_page, page, name.strip()[:40]):
             self.show_pages()
 
     def delete_page(self):
         page = self.engine.page
-        name = self.store.data["pages"][page]["name"]
+        name = self.store.pages[page]["name"]
         answer = QMessageBox.question(self, "Delete page",
                                       f"Delete the page “{name}” and all its pads?")
         if answer == QMessageBox.StandardButton.Yes and self.save() \
@@ -724,7 +781,7 @@ class Window(QMainWindow):
             field = combo(MOUSE, value, put)
         elif kind == "page":
             field = combo({n: p["name"] or f"Page {n + 1}"
-                           for n, p in enumerate(self.store.data["pages"])}, value, put)
+                           for n, p in enumerate(self.store.pages)}, value, put)
         else:
             return None
         box.addWidget(field)
@@ -897,10 +954,15 @@ class Window(QMainWindow):
             self.say("Nothing to undo")
             return
         try:
+            before = self.store.data
             where = self.store.undo()
         except OSError as error:
             self.say(f"Not saved: {error}", bad=True)
             return
+        after = self.store.data
+        if before["profile"] != after["profile"] or \
+                len(before["profiles"]) != len(after["profiles"]):
+            self.engine.change_profile(lambda: None)
         if where:
             self.engine.set_page(where[0])
             self.selected = where[1:]
@@ -952,9 +1014,9 @@ class Window(QMainWindow):
             QMessageBox.warning(self, "Import layout", f"That file can't be used: {error}")
             return
         answer = QMessageBox.question(self, "Import layout",
-                                      "Replace all your current pages and pads with this file?")
+                                      "Replace all your profiles, pages and pads with this file?")
         if answer == QMessageBox.StandardButton.Yes:
             self.unsaved = False
-            if self.attempt(self.store.edit, lambda _: data):
+            if self.attempt(self.engine.change_profile, self.store.edit, lambda _: data):
                 self.show_pages()
                 self.say("Layout imported")

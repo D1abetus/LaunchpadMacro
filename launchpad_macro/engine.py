@@ -72,20 +72,30 @@ class Engine:
 
     def set_page(self, index):
         with self.lock:
-            if not 0 <= index < len(self.store.data["pages"]):
+            if not 0 <= index < len(self.store.pages):
                 raise ValueError("That page does not exist")
             self.page = index
 
     def clamp_page(self):
         with self.lock:
-            self.page = min(self.page, len(self.store.data["pages"]) - 1)
+            self.page = min(self.page, len(self.store.pages) - 1)
 
-    def stop_all(self):
-        """Stop every macro and sound, and give all pads their own look back."""
+    def change_profile(self, change, *args):
+        """Run a change that opens another profile, and start fresh on its first page."""
+        with self.lock:
+            change(*args)
+            self.page = 0
+            self.stop_macros()
+
+    def stop_macros(self):
+        """Stop every macro and give all pads their own look back."""
         with self.lock:
             for run in self.runs.values():
                 run.stop.set()
             self._looks.clear()
+
+    def stop_all(self):
+        self.stop_macros()
         self.sounds.stop()
 
     def shutdown(self):
