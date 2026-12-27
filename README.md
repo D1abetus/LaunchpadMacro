@@ -41,6 +41,9 @@ Each pad has a colour and, in the menu next to the colours, a light mode: steady
 blink, rainbow (all colours) or off. A new pad is off until you choose a colour or a light
 mode. A pad can also have a light without a macro.
 
+In the app, pads without steps are grey, with a coloured edge if they have a light. Pads
+with steps are black (off) or show their colour.
+
 The "Change colour" step gives the pad another colour and light mode until its macro
 changes it again, you edit the pad or the app closes. If the pad already looks like that,
 it goes back to its own look, so a mute button can pulse red on one press and be normal on

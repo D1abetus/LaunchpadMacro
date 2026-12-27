@@ -110,7 +110,7 @@ class Pad(QWidget):
     def __init__(self, x, y):
         super().__init__()
         self.pos_xy, self.round = (x, y), y == 0 or x == 8
-        self.label, self.color = "", None
+        self.label, self.color, self.steps = "", None, False
         self.live = self.selected = self.target = False
         self.start = QPoint()
         self.setAcceptDrops(True)
@@ -119,9 +119,9 @@ class Pad(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def show_pad(self, pad, color, live, selected):
-        new = pad["label"] if pad else "", color, live, selected
-        if new != (self.label, self.color, self.live, self.selected):
-            self.label, self.color, self.live, self.selected = new
+        new = pad["label"] if pad else "", color, bool(pad and pad["steps"]), live, selected
+        if new != (self.label, self.color, self.steps, self.live, self.selected):
+            self.label, self.color, self.steps, self.live, self.selected = new
             self.setToolTip(self.label)
             self.setAccessibleName(self.label or "Empty pad")
             self.update()
@@ -131,12 +131,16 @@ class Pad(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         size = min(self.width(), self.height()) - 6
         box = QRectF((self.width() - size) / 2, (self.height() - size) / 2, size, size)
-        color = QColor("#ffffff" if self.live else self.color or "#30343b")
+        # Grey means no steps. Such a pad shows its light as a coloured edge.
+        color = QColor("#ffffff" if self.live else self.color if self.steps else "#30343b")
         radius = size / 2 if self.round else 7
         # A dark pad needs an edge to be seen on the dark board.
         p.setPen(QColor("#3a4049") if color.value() < 40 else Qt.PenStyle.NoPen)
         p.setBrush(color)
         p.drawRoundedRect(box, radius, radius)
+        if self.color and not self.steps and QColor(self.color).value():
+            p.setPen(QPen(QColor(self.color), 3))
+            p.drawRoundedRect(box.adjusted(1.5, 1.5, -1.5, -1.5), radius - 1.5, radius - 1.5)
         if self.selected or self.target or self.hasFocus():
             p.setPen(QPen(QColor("#f0a63a" if self.target else "#ffffff"), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -397,7 +401,7 @@ class Window(QMainWindow):
             pad.dropped.connect(self.swap)
         left.addWidget(self.board, 1)
         left.addWidget(QLabel("Click a pad to edit it. Drag a pad onto another to swap them. "
-                              "A pad turns white while its macro runs.",
+                              "A pad turns white while its macro runs. Grey pads have no steps.",
                               objectName="dim", wordWrap=True))
         columns.addLayout(left, 5)
 

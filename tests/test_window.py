@@ -426,3 +426,29 @@ class WindowTest(Base):
         w.effect.setCurrentIndex(w.effect.findData("off"))
         self.assertTrue(w.save())
         self.assertEqual(self.engine.colors()[3, 7], (0, 0, 0))
+
+    def test_grey_pads_have_no_steps(self):
+        w = self.window
+
+        def middle(xy):
+            pad = w.board.pads[xy]
+            return pad.grab().toImage().pixelColor(pad.width() // 2, pad.height() // 2).name()
+
+        def edge(xy):
+            pad = w.board.pads[xy]
+            left = (pad.width() - min(pad.width(), pad.height()) + 6) // 2
+            return pad.grab().toImage().pixelColor(left + 1, pad.height() // 2).name()
+        for x, steps, light in ((2, False, False), (3, True, False), (4, False, True),
+                                (5, True, True)):
+            self.click_pad(x, 7)
+            if steps:
+                w.add_step("delay")
+            if light:
+                w.set_color("#22c55e")
+        self.click_pad(0, 8)
+        w.tick()
+        self.assertEqual([middle((x, 7)) for x in (1, 2, 3, 4, 5)],
+                         ["#30343b", "#30343b", "#000000", "#30343b", "#22c55e"])
+        self.assertEqual((edge((2, 7)), edge((4, 7))), ("#30343b", "#22c55e"))
+        if os.environ.get("SCREENSHOT"):
+            w.grab().save(os.environ["SCREENSHOT"] + ".grey.png")
