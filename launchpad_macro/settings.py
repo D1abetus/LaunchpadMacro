@@ -3,7 +3,9 @@ import json
 import os
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import (
+    QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+)
 
 from .widgets import Combo
 
@@ -55,12 +57,36 @@ class SettingsDialog(QDialog):
         box.addWidget(QLabel("“Play sound” steps come out of both at the same time. "
                              "Other programs are not affected.",
                              objectName="dim", wordWrap=True))
+        form = QFormLayout()
+        form.addRow("Launchpad", self._buttons(("Reconnect", parent.reconnect)))
+        form.addRow("All profiles", self._buttons(("Export", parent.export_layout),
+                                                  ("Import", parent.import_layout)))
+        box.addLayout(form)
+        box.addWidget(QLabel("Export saves all profiles to a file. Import replaces them all "
+                             "with the ones in a file.", objectName="dim", wordWrap=True))
         self.status = QLabel(objectName="dim", wordWrap=True)
         box.addWidget(self.status)
         box.addStretch()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         box.addWidget(buttons)
+
+    def _buttons(self, *actions):
+        row = QHBoxLayout()
+        for text, action in actions:
+            button = QPushButton(text, autoDefault=False)
+            button.clicked.connect(lambda _=False, a=action: self.run(a))
+            row.addWidget(button)
+        row.addStretch()
+        return row
+
+    def run(self, action):
+        """Run one of the main window's actions and show its message here too."""
+        window = self.parent()
+        window.say("")
+        action(self)
+        self.status.setText(window.status.text())
+        self.status.setStyleSheet(window.status.styleSheet())
 
     def save(self):
         self.settings.sound_device = self.first.currentData()

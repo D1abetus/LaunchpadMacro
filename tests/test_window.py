@@ -6,7 +6,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QSlider
+from PySide6.QtWidgets import (
+    QApplication, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSlider,
+)
 
 from launchpad_macro.layout import Store, open_pages
 from launchpad_macro.widgets import Combo
@@ -452,3 +454,32 @@ class WindowTest(Base):
         self.assertEqual((edge((2, 7)), edge((4, 7))), ("#30343b", "#22c55e"))
         if os.environ.get("SCREENSHOT"):
             w.grab().save(os.environ["SCREENSHOT"] + ".grey.png")
+
+    def test_settings_reconnect_export_and_import(self):
+        w, dialogs = self.window, "launchpad_macro.window."
+        dialog = SettingsDialog(w, self.settings, self.sounds)
+        buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+        with mock.patch.object(self.controller, "reconnect") as reconnect:
+            buttons["Reconnect"].click()
+        reconnect.assert_called_once_with()
+        if os.environ.get("SCREENSHOT"):
+            dialog.show()
+            QTest.qWait(100)
+            dialog.grab().save(os.environ["SCREENSHOT"] + ".settings2.png")
+            w.grab().save(os.environ["SCREENSHOT"] + ".bar.png")
+            dialog.close()
+        path, start = str(self.path.with_name("export.json")), self.store.data
+        with mock.patch(dialogs + "QFileDialog.getSaveFileName", return_value=(path, "")):
+            buttons["Export"].click()
+        self.assertEqual(dialog.status.text(), "Layout exported")
+        w.engine.change_profile(self.store.add_profile, "Games")
+        w.show_pages()
+        with mock.patch(dialogs + "QFileDialog.getOpenFileName", return_value=(path, "")), \
+                mock.patch(dialogs + "QMessageBox.question",
+                           return_value=QMessageBox.StandardButton.Yes):
+            buttons["Import"].click()
+        self.assertEqual((self.store.data, w.profile.text()), (start, "Default"))
+        self.assertEqual(dialog.status.text(), "Layout imported")
+        with mock.patch(dialogs + "QFileDialog.getOpenFileName", return_value=("", "")):
+            buttons["Import"].click()                   # cancelled
+        self.assertEqual(dialog.status.text(), "")

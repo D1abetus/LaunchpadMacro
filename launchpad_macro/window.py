@@ -361,16 +361,14 @@ class Window(QMainWindow):
         self.device = QLabel()
         self.device.setMinimumWidth(1)      # so its text doesn't limit how small the window gets
         bar.addWidget(self.device, 1)
-        bar.addWidget(button("Reconnect", self.controller.reconnect))
+        bar.addWidget(button("Stop all macros", self.engine.stop_all,
+                             "Also gives every pad its own colour and light mode back"))
         self.stealth = button("Stealth", self.engine.toggle_stealth,
                               "Turns off all lights on the Launchpad. The pads still work.")
         self.stealth.setCheckable(True)
         bar.addWidget(self.stealth)
-        bar.addWidget(button("Stop all macros", self.engine.stop_all,
-                             "Also gives every pad its own colour and light mode back"))
-        bar.addWidget(button("Export…", self.export_layout, "Save all profiles to a file"))
-        bar.addWidget(button("Import…", self.import_layout, "Replace all profiles from a file"))
-        bar.addWidget(button("Settings…", self.open_settings, "Choose where sounds come out"))
+        bar.addWidget(button("Settings", self.open_settings,
+                             "Sound outputs, reconnect, export and import"))
         outer.addLayout(top)
 
         self.error = QFrame(objectName="error", visible=False)
@@ -565,6 +563,10 @@ class Window(QMainWindow):
 
     def open_settings(self):
         SettingsDialog(self, self.settings, self.engine.sounds).exec()
+
+    def reconnect(self, _):
+        self.controller.reconnect()
+        self.say("Reconnecting…")
 
     def dismiss(self):
         self.engine.error = self.controller.error = self.store.warning = ""
@@ -1032,26 +1034,26 @@ class Window(QMainWindow):
         QTimer.singleShot(2000, go)
 
     # --- files --------------------------------------------------------------
-    def export_layout(self):
+    def export_layout(self, parent):
         if not self.save():
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export layout", "launchpad-layout.json",
+        path, _ = QFileDialog.getSaveFileName(parent, "Export layout", "launchpad-layout.json",
                                               "Layouts (*.json)")
         if path:
             text = json.dumps(self.store.data, indent=2, ensure_ascii=False)
             if self.attempt(Path(path).write_text, text, "utf-8"):
                 self.say("Layout exported")
 
-    def import_layout(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import layout", "", "Layouts (*.json)")
+    def import_layout(self, parent):
+        path, _ = QFileDialog.getOpenFileName(parent, "Import layout", "", "Layouts (*.json)")
         if not path:
             return
         try:
             data = clean_layout(json.loads(Path(path).read_text("utf-8")))
         except (ValueError, OSError) as error:
-            QMessageBox.warning(self, "Import layout", f"That file can't be used: {error}")
+            QMessageBox.warning(parent, "Import layout", f"That file can't be used: {error}")
             return
-        answer = QMessageBox.question(self, "Import layout",
+        answer = QMessageBox.question(parent, "Import layout",
                                       "Replace all your profiles, pages and pads with this file?")
         if answer == QMessageBox.StandardButton.Yes:
             self.unsaved = False
