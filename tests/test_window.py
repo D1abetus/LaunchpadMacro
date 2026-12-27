@@ -14,6 +14,7 @@ from launchpad_macro.layout import Store, open_pages
 from launchpad_macro.widgets import Combo
 from launchpad_macro.midi import Controller
 from launchpad_macro.settings import Settings, SettingsDialog
+from launchpad_macro.updates import Updater
 from launchpad_macro.window import RecordButton, Window, WindowPicker
 
 from .test_app import Base, FakeLaunchpad, until
@@ -32,7 +33,9 @@ class WindowTest(Base):
         self.midi = FakeLaunchpad(*MINI)
         self.controller = Controller(self.engine, lambda: self.midi)
         self.settings = Settings(self.path.with_name("settings.json"))
-        self.window = Window(self.store, self.engine, self.controller, self.settings)
+        self.updater = Updater(enabled=False)
+        self.window = Window(self.store, self.engine, self.controller, self.settings,
+                             self.updater)
         self.window.show()
         self.addCleanup(self.window.deleteLater)
         self.addCleanup(self.window.timer.stop)
@@ -513,3 +516,37 @@ class WindowTest(Base):
             self.store.delete_page(1)
         w.show_pages()
         self.assertEqual((rows(), self.tabs()), (1, [True]))
+
+    def test_update_bar(self):
+        w, updater = self.window, self.updater
+        w.tick()
+        self.assertFalse(w.update_bar.isVisible())
+        updater.found, updater.message = ("9.0.0", "", ""), "Version 9.0.0 is available."
+        w.tick()
+        self.assertTrue(w.update_bar.isVisible())
+        if os.environ.get("SCREENSHOT"):
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".update.png")
+            dialog = SettingsDialog(w, self.settings, self.sounds)
+            dialog.show()
+            QTest.qWait(150)
+            dialog.grab().save(os.environ["SCREENSHOT"] + ".settings3.png")
+            dialog.close()
+        w.update_buttons[1].click()
+        w.tick()
+        self.assertFalse(w.update_bar.isVisible())
+        self.click_pad(0, 1)
+        QTest.keyClicks(w.label, "x")
+        updater.setup = "setup.exe"
+        with mock.patch("launchpad_macro.window.QApplication.quit") as quit_app:
+            w.tick()
+            w.tick()
+        quit_app.assert_called_once_with()
+        self.assertEqual(self.store.pads(0)["0,1"]["label"], "Previousx")   # saved first
+
+    def test_check_for_updates_in_settings(self):
+        dialog = SettingsDialog(self.window, self.settings, self.sounds)
+        next(b for b in dialog.findChildren(QPushButton)
+             if b.text() == "Check for updates").click()
+        dialog.show_updates()
+        self.assertEqual(dialog.updates.text(), "Only the installed app can update itself.")

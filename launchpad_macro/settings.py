@@ -3,10 +3,12 @@ import json
 import os
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
 )
 
+from . import __version__
 from .widgets import Combo
 
 
@@ -64,12 +66,32 @@ class SettingsDialog(QDialog):
         box.addLayout(form)
         box.addWidget(QLabel("Export saves all profiles to a file. Import replaces them all "
                              "with the ones in a file.", objectName="dim", wordWrap=True))
+        form = QFormLayout()
+        updates = QPushButton("Check for updates", autoDefault=False)
+        updates.clicked.connect(lambda: parent.updater.check())
+        row = QHBoxLayout()
+        row.addWidget(QLabel(__version__))
+        row.addWidget(updates)
+        row.addStretch()
+        form.addRow("Version", row)
+        box.addLayout(form)
+        self.updates = QLabel(objectName="dim", wordWrap=True)
+        box.addWidget(self.updates)
+        timer = QTimer(self, interval=100)
+        timer.timeout.connect(self.show_updates)
+        timer.start()
+        self.show_updates()
         self.status = QLabel(objectName="dim", wordWrap=True)
         box.addWidget(self.status)
         box.addStretch()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         box.addWidget(buttons)
+
+    def show_updates(self):
+        updater = self.parent().updater
+        close = " Close this window to install it." if updater.found and not updater.busy else ""
+        self.updates.setText(updater.message + close)
 
     def _buttons(self, *actions):
         row = QHBoxLayout()

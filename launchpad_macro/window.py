@@ -61,6 +61,7 @@ QMenu::item { padding: 6px 22px; } QMenu::item:selected { background: #454c57; }
 #title { font-size: 17px; font-weight: 600; }
 #dim { color: #a0a7b1; font-size: 13px; }
 #error { background: #43211f; } #error QLabel { color: #ffd9d5; background: transparent; }
+#update { background: #1d3527; } #update QLabel { color: #c9f2d9; background: transparent; }
 QSlider { background: transparent; min-height: 22px; }
 QSlider::groove:horizontal { background: #3a4049; height: 4px; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: #f0a63a; height: 4px; border-radius: 2px; }
@@ -307,10 +308,10 @@ def combo(options, value, changed):
 
 
 class Window(QMainWindow):
-    def __init__(self, store, engine, controller, settings):
+    def __init__(self, store, engine, controller, settings, updater):
         super().__init__()
         self.store, self.engine, self.controller = store, engine, controller
-        self.settings = settings
+        self.settings, self.updater = settings, updater
         self.selected, self.clip, self.page_shown = (0, 1), None, None
         self.pad, self.unsaved, self.quitting, self.told_tray = {}, False, False, False
         self.setWindowTitle("Launchpad Macro")
@@ -364,7 +365,7 @@ class Window(QMainWindow):
         self.stealth.setCheckable(True)
         bar.addWidget(self.stealth)
         bar.addWidget(button("Settings", self.open_settings,
-                             "Sound outputs, reconnect, export and import"))
+                             "Sound outputs, reconnect, export, import and updates"))
         outer.addLayout(top)
 
         self.error = QFrame(objectName="error", visible=False)
@@ -373,6 +374,17 @@ class Window(QMainWindow):
         line.addWidget(self.error_text, 1)
         line.addWidget(button("Dismiss", self.dismiss))
         outer.addWidget(self.error)
+
+        self.update_bar = QFrame(objectName="update", visible=False)
+        line = QHBoxLayout(self.update_bar)
+        self.update_text = QLabel(wordWrap=True)
+        line.addWidget(self.update_text, 1)
+        self.update_buttons = (button("Install", self.updater.install,
+                                      "The app closes and opens again. Your pads are kept."),
+                               button("Later", self.hide_update))
+        for b in self.update_buttons:
+            line.addWidget(b)
+        outer.addWidget(self.update_bar)
 
         columns = QHBoxLayout()
         columns.setSpacing(18)
@@ -554,6 +566,13 @@ class Window(QMainWindow):
         problem = engine.error or controller.error or self.store.warning
         self.error_text.setText(problem)
         self.error.setVisible(bool(problem))
+        updater = self.updater
+        self.update_text.setText(updater.message)
+        self.update_bar.setVisible(bool(updater.found) and not updater.hidden)
+        for b in self.update_buttons:
+            b.setEnabled(not updater.busy and not updater.setup)
+        if updater.setup and not self.quitting:
+            self.quit()     # the installer starts when the app has ended
 
     def open_settings(self):
         SettingsDialog(self, self.settings, self.engine.sounds).exec()
@@ -561,6 +580,9 @@ class Window(QMainWindow):
     def reconnect(self, _):
         self.controller.reconnect()
         self.say("Reconnecting…")
+
+    def hide_update(self):
+        self.updater.hidden = True
 
     def dismiss(self):
         self.engine.error = self.controller.error = self.store.warning = ""

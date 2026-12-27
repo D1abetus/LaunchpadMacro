@@ -11,6 +11,7 @@ from launchpad_macro.layout import Store, data_dir
 from launchpad_macro.midi import Controller
 from launchpad_macro.settings import Settings
 from launchpad_macro.sounds import Sounds
+from launchpad_macro.updates import Updater, run_setup
 from launchpad_macro.window import Window
 from launchpad_macro.windows import Desktop
 
@@ -53,7 +54,8 @@ def main():
     engine = Engine(store, LogInput() if args.simulate else SystemInput(),
                     Sounds(settings.sound_device, settings.second_device), Desktop())
     controller = Controller(engine)
-    window = Window(store, engine, controller, settings)
+    updater = Updater()
+    window = Window(store, engine, controller, settings, updater)
 
     def called():
         caller = single.nextPendingConnection()
@@ -64,10 +66,14 @@ def main():
     # Closing the window hides it, but that must not hold up a Windows shutdown.
     app.commitDataRequest.connect(lambda _: setattr(window, "quitting", True))
     controller.start()
+    if updater.enabled:
+        updater.check()
     window.show()
     code = app.exec()
     engine.shutdown()
     controller.close()
+    if updater.setup:
+        run_setup(updater.setup)
     return code
 
 

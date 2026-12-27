@@ -6,9 +6,15 @@ page. The idea comes from [LPHK](https://github.com/nimaid/LPHK); the code is ne
 
 ## Install (Windows)
 
-Double-click `build.bat`. It needs Python 3.11+ and an internet connection. It
-builds `LaunchpadMacro.exe`, installs it in `%LOCALAPPDATA%\Programs\LaunchpadMacro`
-and adds desktop and Start menu shortcuts. After that Python is not needed.
+Download `LaunchpadMacroSetup.exe` from the
+[latest release](https://github.com/D1abetus/LaunchpadMacro/releases/latest) and run it.
+It installs the app for you only, in `%LOCALAPPDATA%\Programs\LaunchpadMacro`, with
+desktop and Start menu shortcuts. The installer isn't signed, so Windows may warn about
+it: choose **More info** and **Run anyway**.
+
+When the app starts, it checks this repository for a new version and shows an **Install**
+button if there is one. Nothing is installed until you press it. Your pads, profiles and
+settings are kept. **Settings** also has **Check for updates**.
 
 Plug in the Launchpad and the app connects by itself. Closing the window keeps
 the pads working; to quit, right-click the icon by the clock.
@@ -83,6 +89,12 @@ Windows blocks simulated keys from reaching programs that run as administrator,
 unless this app also runs as administrator.
 
 ## Development
+
+`build.bat` builds and installs the app from this folder. It needs Python 3.11+.
+
+To release a version, change `__version__` in `launchpad_macro/__init__.py` and push it to
+the default branch. GitHub then builds, tests and releases the installer, and installed
+apps offer it.
 
     pip install -r requirements.txt
     python -m unittest discover -s tests -t .

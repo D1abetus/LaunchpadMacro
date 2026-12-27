@@ -1,5 +1,6 @@
 @echo off
 rem Builds LaunchpadMacro.exe, installs it for this user and adds shortcuts.
+rem With /build it only builds.
 setlocal
 cd /d "%~dp0"
 set "WORK=%LOCALAPPDATA%\LaunchpadMacro\build"
@@ -16,12 +17,13 @@ if not defined PY goto nopython
   --icon "%CD%\launchpad_macro\icon.ico" --add-data "%CD%\launchpad_macro\icon.ico;launchpad_macro" ^
   --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 --paths . ^
   --distpath "%WORK%\dist" --workpath "%WORK%\work" --specpath "%WORK%" launchpad_macro\__main__.py || goto failed
+if "%~1"=="/build" exit /b 0
 
 if exist "%APP%\LaunchpadMacro.exe" "%APP%\LaunchpadMacro.exe" --quit
 ping -n 4 127.0.0.1 >nul
 tasklist /fi "imagename eq LaunchpadMacro.exe" | find /i "LaunchpadMacro.exe" >nul && goto running
 
-robocopy "%WORK%\dist\LaunchpadMacro" "%APP%" /mir /njh /njs /ndl /nfl /np
+robocopy "%WORK%\dist\LaunchpadMacro" "%APP%" /mir /xf unins* /njh /njs /ndl /nfl /np
 if errorlevel 8 goto failed
 powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; foreach ($d in 'Desktop', 'Programs') { $s = $w.CreateShortcut((Join-Path ([Environment]::GetFolderPath($d)) 'Launchpad Macro.lnk')); $s.TargetPath = Join-Path $env:APP 'LaunchpadMacro.exe'; $s.WorkingDirectory = $env:APP; $s.Save() }" || goto failed
 

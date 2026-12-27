@@ -1,0 +1,65 @@
+# Builds the installer and releases it when the default branch gets a new version.
+name: Release
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release
+
+jobs:
+  release:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for this version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' launchpad_macro/__init__.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "Version $version is already released."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.version.outputs.new
+        with:
+          python-version: "3.13"
+
+      - name: Build
+        if: steps.version.outputs.new
+        shell: cmd
+        run: call build.bat /build
+
+      - name: Test
+        if: steps.version.outputs.new
+        shell: cmd
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: '"%LOCALAPPDATA%\LaunchpadMacro\build\venv\Scripts\python.exe" -m unittest discover -s tests -t .'
+
+      - name: Make the installer
+        if: steps.version.outputs.new
+        shell: cmd
+        run: '"%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" /Qp /DVersion=${{ steps.version.outputs.version }} "/DDist=%LOCALAPPDATA%\LaunchpadMacro\build\dist\LaunchpadMacro" setup.iss'
+
+      - name: Install, update while the app runs, and quit
+        if: steps.version.outputs.new
+        shell: pwsh
+        run: ./tests/try_setup.ps1 output\LaunchpadMacroSetup.exe
+
+      - name: Release
+        if: steps.version.outputs.new
+        shell: bash
+        run: |
+          gh release create "v${{ steps.version.outputs.version }}" output/LaunchpadMacroSetup.exe \
+            --target "$GITHUB_SHA" --title "Launchpad Macro ${{ steps.version.outputs.version }}" \
+            --notes "$(git log -1 --format=%B | grep -v '^Co-Authored-By:\|^Claude-Session:')"
