@@ -401,3 +401,28 @@ class WindowTest(Base):
         self.assertTrue(until(lambda: lit() == pads))
         w.tick()
         self.assertFalse(w.stealth.isChecked())
+
+    def test_new_pads_are_dark_until_lit(self):
+        w = self.window
+        self.click_pad(2, 7)
+        QTest.keyClicks(w.label, "Quiet")
+        w.add_step("delay")
+        self.assertTrue(w.save())
+        self.assertEqual(self.store.pads(0)["2,7"]["effect"], "off")
+        self.assertEqual(self.engine.colors()[2, 7], (0, 0, 0))
+        self.click_pad(3, 7)                            # a light without a macro
+        self.assertEqual(w.effect.currentData(), "off")
+        w.swatches["#22c55e"].click()
+        self.assertEqual(w.effect.currentData(), "steady")
+        self.assertTrue(w.save())
+        self.assertEqual(self.store.pads(0)["3,7"]["steps"], [])
+        self.engine.press(3, 7)
+        self.assertEqual(self.engine.colors()[3, 7], (0x22, 0xc5, 0x5e))
+        self.engine.release(3, 7)
+        if os.environ.get("SCREENSHOT"):
+            w.tick()
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".dark.png")
+        w.effect.setCurrentIndex(w.effect.findData("off"))
+        self.assertTrue(w.save())
+        self.assertEqual(self.engine.colors()[3, 7], (0, 0, 0))

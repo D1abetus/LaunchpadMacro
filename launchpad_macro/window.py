@@ -432,7 +432,7 @@ class Window(QMainWindow):
             swatches.addWidget(swatch)
         self.custom = button("Other…", self.pick_color)
         swatches.addWidget(self.custom)
-        self.effect = combo(EFFECTS, "steady", lambda effect: self.change("effect", effect))
+        self.effect = combo(EFFECTS, "off", self.set_effect)
         self.effect.setAccessibleName("Light mode")
         self.effect.setToolTip("How the pad is lit. Rainbow goes through all colours.")
         swatches.addWidget(self.effect, 1)
@@ -672,7 +672,7 @@ class Window(QMainWindow):
             return
         self.selected = x, y = xy
         self.pad = copy.deepcopy(self.store.pads(self.engine.page).get(f"{x},{y}")) or {
-            "label": "", "color": "#2563eb", "effect": "steady", "mode": "once", "steps": []}
+            "label": "", "color": "#2563eb", "effect": "off", "mode": "once", "steps": []}
         self.title.setText(f"Top button {x + 1}" if y == 0 else f"Side button {y}" if x == 8
                            else f"Pad {x + 1}, row {y}")
         self.say("")
@@ -685,7 +685,8 @@ class Window(QMainWindow):
             box.setCurrentIndex(box.findData(value))
             box.blockSignals(False)
         for color, swatch in self.swatches.items():
-            edge = "#ffffff" if color == self.pad["color"].lower() else color
+            chosen = self.pad["effect"] != "off" and color == self.pad["color"].lower()
+            edge = "#ffffff" if chosen else color
             swatch.setStyleSheet(f"background: {color}; border: 2px solid {edge}; "
                                  "border-radius: 13px; padding: 0; min-width: 0;")
         for kind, action in self.add_actions.items():
@@ -915,7 +916,14 @@ class Window(QMainWindow):
         self.touch()
 
     def set_color(self, color):
+        """Choosing a colour also turns the light on."""
+        if self.pad["effect"] == "off":
+            self.pad["effect"] = "steady"
         self.change("color", color)
+        self.show_editor()
+
+    def set_effect(self, effect):
+        self.change("effect", effect)
         self.show_editor()
 
     def pick_color(self):

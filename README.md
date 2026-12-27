@@ -38,7 +38,8 @@ work on the text.
 ## Colours and light modes
 
 Each pad has a colour and, in the menu next to the colours, a light mode: steady, pulse,
-blink, rainbow (all colours) or off.
+blink, rainbow (all colours) or off. A new pad is off until you choose a colour or a light
+mode. A pad can also have a light without a macro.
 
 The "Change colour" step gives the pad another colour and light mode until its macro
 changes it again, you edit the pad or the app closes. If the pad already looks like that,
