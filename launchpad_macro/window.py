@@ -2,10 +2,11 @@
 import copy
 import json
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QDrag, QIcon, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QAction, QColor, QDrag, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QToolButton, QVBoxLayout, QWidget)
 
 from .layout import MAX_PAGES, clean_layout
+from .lights import light
 from .settings import SettingsDialog
 from .widgets import Combo
 from .windows import STORE_HOST
@@ -21,7 +23,8 @@ ICON = Path(__file__).with_name("icon.ico")
 STEPS = {"hotkey": "Hotkey", "text": "Type text", "open": "Open", "window": "Activate window",
          "sound": "Play sound",
          "stop_sounds": "Stop sounds", "mouse": "Mouse", "delay": "Wait",
-         "page": "Go to page"}
+         "color": "Change colour", "page": "Go to page"}
+EFFECTS = {"steady": "Steady", "pulse": "Pulse", "blink": "Blink", "rainbow": "Rainbow"}
 MODES = {"once": "Run once (press again to stop early)",
          "hold": "Hold the keys down while the pad is held",
          "repeat": "Repeat while the pad is held",
@@ -113,8 +116,8 @@ class Pad(QWidget):
         self.setMinimumSize(48, 48)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-    def show_pad(self, pad, live, selected):
-        new = pad["label"] if pad else "", pad["color"] if pad else None, live, selected
+    def show_pad(self, pad, color, live, selected):
+        new = pad["label"] if pad else "", color, live, selected
         if new != (self.label, self.color, self.live, self.selected):
             self.label, self.color, self.live, self.selected = new
             self.setToolTip(self.label)
@@ -407,7 +410,10 @@ class Window(QMainWindow):
             swatches.addWidget(swatch)
         self.custom = button("Other…", self.pick_color)
         swatches.addWidget(self.custom)
-        swatches.addStretch()
+        self.effect = combo(EFFECTS, "steady", lambda effect: self.change("effect", effect))
+        self.effect.setAccessibleName("Light mode")
+        self.effect.setToolTip("How the pad is lit. Rainbow goes through all colours.")
+        swatches.addWidget(self.effect, 1)
         side.addLayout(swatches)
 
         side.addWidget(QLabel("When pressed", objectName="dim"))
@@ -506,7 +512,8 @@ class Window(QMainWindow):
         engine, controller = self.engine, self.controller
         with engine.lock:
             page = engine.page
-            live = {(x, y) for p, x, y in engine.runs if p == page} | set(engine.held)
+            live = {(x, y) for p, x, y in engine.runs if engine.is_live((p, x, y)) and p == page}
+            live |= {xy for xy, run in engine.held.items() if not (run and run.recolored)}
         if page != self.page_shown:
             self.save()
             self.page_shown = page
@@ -514,11 +521,13 @@ class Window(QMainWindow):
             self.tabs.setCurrentIndex(page)
             self.tabs.blockSignals(False)
             self.select(self.selected)
-        pads = self.store.pads(page)
+        pads, now = self.store.pads(page), time.monotonic()
         for (x, y), widget in self.board.pads.items():
             here = (x, y) == self.selected
             pad = self.pad if here and self.unsaved else pads.get(f"{x},{y}")
-            widget.show_pad(pad, (x, y) in live, here)
+            color = "#%02x%02x%02x" % light(*engine.look((page, x, y), pad), x, y, now) \
+                if pad else None
+            widget.show_pad(pad, color, (x, y) in live, here)
         model = controller.model
         self.device.setText(f"Connected: {model.name}" if model else
                             "No Launchpad found. Plug it in and it connects by itself.")
@@ -583,7 +592,7 @@ class Window(QMainWindow):
             return
         self.selected = x, y = xy
         self.pad = copy.deepcopy(self.store.pads(self.engine.page).get(f"{x},{y}")) or {
-            "label": "", "color": "#2563eb", "mode": "once", "steps": []}
+            "label": "", "color": "#2563eb", "effect": "steady", "mode": "once", "steps": []}
         self.title.setText(f"Top button {x + 1}" if y == 0 else f"Side button {y}" if x == 8
                            else f"Pad {x + 1}, row {y}")
         self.say("")
@@ -591,9 +600,10 @@ class Window(QMainWindow):
 
     def show_editor(self):
         self.label.setText(self.pad["label"])
-        self.mode.blockSignals(True)
-        self.mode.setCurrentIndex(self.mode.findData(self.pad["mode"]))
-        self.mode.blockSignals(False)
+        for box, value in (self.mode, self.pad["mode"]), (self.effect, self.pad["effect"]):
+            box.blockSignals(True)
+            box.setCurrentIndex(box.findData(value))
+            box.blockSignals(False)
         for color, swatch in self.swatches.items():
             edge = "#ffffff" if color == self.pad["color"].lower() else color
             swatch.setStyleSheet(f"background: {color}; border: 2px solid {edge}; "
@@ -699,6 +709,8 @@ class Window(QMainWindow):
             if kind == "sound":
                 box.addLayout(self._volume_row(step))
             return edit
+        if kind == "color":
+            return self._color_field(step, put, box)
         if kind == "window":
             return self._window_field(step, box)
         if kind == "delay":
@@ -716,6 +728,46 @@ class Window(QMainWindow):
             return None
         box.addWidget(field)
         return field
+
+    def _color_field(self, step, put, box):
+        value = step["value"].lower()
+        names = {c: name for name, c in COLORS.items()}
+        if value != "normal":
+            names.setdefault(value, value)
+        pick = Combo()
+        for color, name in names.items():
+            patch = QPixmap(16, 16)
+            patch.fill(QColor(color))
+            pick.addItem(QIcon(patch), name, color)
+        pick.addItem("Other…", "other")
+        pick.addItem("The pad's own colour", "normal")
+        pick.setCurrentIndex(pick.findData(value))
+
+        def picked():
+            color = pick.currentData()
+            if color == "other":
+                chosen = QColorDialog.getColor(QColor(step["value"]), self, "Colour")
+                color = chosen.name() if chosen.isValid() else step["value"]
+            if color != step["value"]:
+                put(color)
+            QTimer.singleShot(0, self.show_steps)
+        pick.activated.connect(lambda _: picked())
+        box.addWidget(pick)
+
+        def set_effect(effect):
+            step["effect"] = effect
+            pick.setEnabled(effect != "rainbow")
+            self.touch()
+        effects = combo(EFFECTS, step["effect"], set_effect)
+        effects.setAccessibleName("Light mode")
+        effects.setVisible(value != "normal")
+        pick.setEnabled(value == "normal" or step["effect"] != "rainbow")
+        box.addWidget(effects)
+        note = QLabel("If the pad already looks like this, it changes back.",
+                      objectName="dim", wordWrap=True)
+        note.setVisible(value != "normal")
+        box.addWidget(note)
+        return pick
 
     def _window_field(self, step, box):
         pick, title = WindowPicker(self.engine.desktop), QLineEdit(step["title"])
@@ -797,9 +849,11 @@ class Window(QMainWindow):
     def add_step(self, kind):
         step = {"type": kind}
         if kind != "stop_sounds":
-            step["value"] = {"delay": 0.5, "mouse": "left", "page": 0}.get(kind, "")
+            step["value"] = {"delay": 0.5, "mouse": "left", "page": 0, "color": "#ef4444"}.get(kind, "")
         if kind == "sound":
             step["volume"] = 100
+        if kind == "color":
+            step["effect"] = "steady"
         if kind == "window":
             step["title"] = ""
         self.pad["steps"].append(step)

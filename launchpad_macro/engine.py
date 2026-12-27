@@ -7,6 +7,7 @@ import time
 import webbrowser
 
 from .keys import parse_hotkey
+from .lights import light
 
 RUNNING_COLOR = (255, 255, 255)
 KEY_TIME = 0.02         # seconds a hotkey stays down
@@ -25,8 +26,9 @@ def open_target(target):
 
 
 class Run:
-    def __init__(self, pad):
-        self.pad = pad
+    def __init__(self, slot, pad):
+        self.slot, self.pad = slot, pad     # slot is (page, x, y)
+        self.recolored = False              # show the pad's colour, not "running"
         self.stop = threading.Event()       # end as soon as possible
         self.released = threading.Event()   # the pad was let go
 
@@ -40,6 +42,7 @@ class Engine:
         self.lock = threading.RLock()
         self.runs = {}      # (page, x, y) -> Run
         self.held = {}      # (x, y) -> Run started by that press, or None
+        self._looks = {}    # (page, x, y) -> (pad, (colour, light mode) set by its macro)
         self._down = {}     # key name -> number of macros holding it
 
     # --- pads -------------------------------------------------------------
@@ -53,7 +56,7 @@ class Engine:
             if slot in self.runs:
                 self.runs[slot].stop.set()      # a second press stops it
                 return
-            run = self.runs[slot] = self.held[x, y] = Run(pad)
+            run = self.runs[slot] = self.held[x, y] = Run(slot, pad)
         threading.Thread(target=self._run, args=(slot, run), daemon=True).start()
 
     def release(self, x, y):
@@ -95,17 +98,39 @@ class Engine:
             self.keys.release(name)
         self.sounds.close()
 
+    def look(self, slot, pad):
+        """The pad's (colour, light mode), which its macro may have changed.
+
+        Editing the pad resets it.
+        """
+        changed_pad, look = self._looks.get(slot, (None, None))
+        return look if changed_pad == pad else (pad["color"], pad["effect"])
+
+    def is_live(self, slot):
+        """True if the pad should be lit as running."""
+        run = self.runs.get(slot)
+        return run is not None and not run.recolored
+
     def colors(self):
         """Colour of every lit pad on the current page."""
+        now = time.monotonic()
         with self.lock:
             colors = {}
             for key, pad in self.store.pads(self.page).items():
                 x, y = map(int, key.split(","))
-                running = (self.page, x, y) in self.runs
-                value = pad["color"]
-                colors[x, y] = RUNNING_COLOR if running else tuple(
-                    int(value[i:i + 2], 16) for i in (1, 3, 5))
+                slot = (self.page, x, y)
+                colors[x, y] = RUNNING_COLOR if self.is_live(slot) else light(
+                    *self.look(slot, pad), x, y, now)
             return colors
+
+    def _recolor(self, run, color, effect):
+        with self.lock:
+            now_color, now_effect = self.look(run.slot, run.pad)
+            if color == "normal" or (color.lower(), effect) == (now_color.lower(), now_effect):
+                self._looks.pop(run.slot, None)     # a second press changes it back
+            else:
+                self._looks[run.slot] = run.pad, (color, effect)
+            run.recolored = True
 
     # --- running ----------------------------------------------------------
     def _run(self, slot, run):
@@ -177,6 +202,8 @@ class Engine:
             self.keys.mouse(value)
         elif kind == "delay":
             run.stop.wait(value)
+        elif kind == "color":
+            self._recolor(run, value, step["effect"])
         elif kind == "page":
             self.set_page(value)
 

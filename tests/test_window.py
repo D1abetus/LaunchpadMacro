@@ -1,12 +1,15 @@
 import os
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QSlider
 
 from launchpad_macro.layout import Store
+from launchpad_macro.widgets import Combo
 from launchpad_macro.midi import Controller
 from launchpad_macro.settings import Settings, SettingsDialog
 from launchpad_macro.window import RecordButton, Window, WindowPicker
@@ -250,3 +253,62 @@ class WindowTest(Base):
         self.assertEqual((w.pad["steps"][0]["value"], w.unsaved), ("previous_track", False))
         self.assertEqual(self.store.data, start)
         self.assertEqual(Store(self.path).data, start)
+
+    def test_colour_step(self):
+        w = self.window
+        self.click_pad(1, 6)
+        w.add_step("color")
+        self.assertTrue(w.save())
+        pick = w.fields[-1]
+        self.assertEqual(pick.currentText(), "Red")
+        self.engine.press(1, 6)
+        self.engine.release(1, 6)
+        self.idle()
+        w.tick()
+        self.assertEqual(w.board.pads[1, 6].color, "#ef4444")
+        self.assertEqual(w.pad["color"], "#2563eb")     # the pad's own colour is kept
+        if os.environ.get("SCREENSHOT"):
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".color.png")
+        for data in ("#22c55e", "normal"):
+            pick = w.fields[-1]
+            pick.setCurrentIndex(pick.findData(data))
+            pick.activated.emit(pick.currentIndex())
+            QTest.qWait(20)
+            self.assertTrue(w.save())
+            self.assertEqual(self.store.pads(0)["1,6"]["steps"][0]["value"], data)
+        with mock.patch("launchpad_macro.window.QColorDialog.getColor",
+                        return_value=QColor("#123456")):
+            pick = w.fields[-1]
+            pick.setCurrentIndex(pick.findData("other"))
+            pick.activated.emit(pick.currentIndex())
+            QTest.qWait(20)
+        self.assertEqual(w.fields[-1].currentText(), "#123456")
+
+    def test_light_mode_menus(self):
+        w = self.window
+
+        def choose(box, data):
+            box.setCurrentIndex(box.findData(data))
+            box.activated.emit(box.currentIndex())
+            self.assertTrue(w.save())
+        self.click_pad(0, 1)
+        choose(w.effect, "rainbow")
+        self.assertEqual(self.store.pads(0)["0,1"]["effect"], "rainbow")
+        seen = set()
+        for _ in range(4):
+            QTest.qWait(60)
+            w.tick()
+            seen.add(w.board.pads[0, 1].color)
+        self.assertGreater(len(seen), 2)
+        w.add_step("color")
+        menu = next(b for b in w.scroll.widget().findChildren(Combo)
+                    if b.accessibleName() == "Light mode")
+        choose(menu, "pulse")
+        self.assertEqual(self.store.pads(0)["0,1"]["steps"][-1],
+                         {"type": "color", "value": "#ef4444", "effect": "pulse"})
+        if os.environ.get("SCREENSHOT"):
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".light.png")
+        self.click_pad(1, 1)
+        self.assertEqual(w.effect.currentData(), "steady")

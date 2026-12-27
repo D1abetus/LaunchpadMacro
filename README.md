@@ -28,6 +28,16 @@ Ctrl+V. This takes the whole pad: steps, mode, label and colour. Ctrl+Z takes ba
 last change, up to 100 changes since the app was started. In a text field, these keys
 work on the text.
 
+## Colours and light modes
+
+Each pad has a colour and, in the menu next to the colours, a light mode: steady, pulse,
+blink or rainbow (all colours).
+
+The "Change colour" step gives the pad another colour and light mode until its macro
+changes it again, you edit the pad or the app closes. If the pad already looks like that,
+it goes back to its own look, so a mute button can pulse red on one press and be normal on
+the next.
+
 ## Activating a window
 
 The "Activate window" step brings a program's window to the front, so the steps after

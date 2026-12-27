@@ -10,9 +10,11 @@ from pathlib import Path
 from .keys import parse_hotkey
 
 MODES = ("once", "hold", "repeat", "toggle")
+EFFECTS = ("steady", "pulse", "blink", "rainbow")
 MOUSE = ("left", "right", "middle", "double", "scroll_up", "scroll_down")
 STEP_TYPES = ("hotkey", "text", "open", "sound", "stop_sounds", "mouse", "delay", "page",
-              "window")
+              "window", "color")
+COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_PAGES = 16
 MAX_UNDO = 100
 MERGE_TIME = 1.5    # seconds; quick edits of one pad are undone together
@@ -29,6 +31,12 @@ def data_dir():
 def _text(value, what, limit=10_000):
     if not isinstance(value, str) or len(value) > limit:
         raise ValueError(f"{what} must be text of at most {limit} characters")
+    return value
+
+
+def _effect(value):
+    if value not in EFFECTS:
+        raise ValueError(f"Unknown light mode: {value!r}")
     return value
 
 
@@ -60,6 +68,10 @@ def clean_step(step):
         value = _text(value, "Step")
         if kind == "hotkey" and value:
             parse_hotkey(value)
+    if kind == "color":
+        if value != "normal" and not COLOR.fullmatch(value):
+            raise ValueError("Choose a colour")
+        return {"type": kind, "value": value, "effect": _effect(step.get("effect", "steady"))}
     if kind == "window":
         return {"type": kind, "value": value, "title": _text(step.get("title", ""), "Title", 200)}
     if kind == "sound":
@@ -74,7 +86,7 @@ def clean_pad(pad):
     if not isinstance(pad, dict):
         raise ValueError("A pad must be an object")
     color = pad.get("color", "#3b82f6")
-    if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+    if not isinstance(color, str) or not COLOR.fullmatch(color):
         raise ValueError("Colour must look like #3b82f6")
     mode = pad.get("mode", "once")
     if mode not in MODES:
@@ -86,7 +98,8 @@ def clean_pad(pad):
     if mode == "hold" and any(s["type"] != "hotkey" for s in steps):
         raise ValueError("Hold mode can only contain hotkey steps")
     return {"label": _text(pad.get("label", ""), "Label", 40),
-            "color": color, "mode": mode, "steps": steps}
+            "color": color, "effect": _effect(pad.get("effect", "steady")),
+            "mode": mode, "steps": steps}
 
 
 def pad_key(x, y):

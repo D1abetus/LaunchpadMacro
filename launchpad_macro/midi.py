@@ -1,10 +1,12 @@
 """Keeps the connection to the Launchpad on a thread of its own."""
 import threading
 import time
+from collections import deque
 
 from . import devices
 
 RETRY = 2.0
+MAX_LEDS = 8        # colours sent between two reads, so moving lights never delay a press
 PADS = [(x, y) for y in range(9) for x in range(9) if (x, y) != (8, 0)]
 
 
@@ -110,7 +112,7 @@ class Controller(threading.Thread):
             midi.send(message)
         time.sleep(0.05)
         self.model, self.error = model, ""
-        shown = {}
+        shown, order = {}, deque(PADS)
         while not self._quit.is_set() and not self._reconnect.is_set():
             for status, number, value in midi.read():
                 event = model.decode(status, number, value)
@@ -118,11 +120,17 @@ class Controller(threading.Thread):
                     x, y, pressed = event
                     (self.engine.press if pressed else self.engine.release)(x, y)
             colors = self.engine.colors()
-            for pad in PADS:
+            sent = 0
+            for _ in PADS:
+                pad = order[0]
+                order.rotate(-1)        # so every pad gets its turn
                 color = colors.get(pad, (0, 0, 0))
                 if shown.get(pad) != color:
                     midi.send(model.led(*pad, color))
                     shown[pad] = color
+                    sent += 1
+                    if sent == MAX_LEDS:
+                        break
             time.sleep(0.003)
         for pad in PADS:
             midi.send(model.led(*pad, (0, 0, 0)))

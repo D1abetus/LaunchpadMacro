@@ -7,6 +7,7 @@ from launchpad_macro import devices
 from launchpad_macro.engine import Engine
 from launchpad_macro.keys import LogInput, parse_hotkey
 from launchpad_macro.layout import Store, clean_layout
+from launchpad_macro.lights import light
 from launchpad_macro.midi import PADS, Controller
 from launchpad_macro.windows import OpenWindow, find
 
@@ -243,6 +244,56 @@ class Macros(Base):
         self.idle()
         self.assertEqual(self.desktop.active, [2, 3])
 
+    def color(self, x=0, y=1):
+        return "#%02x%02x%02x" % self.engine.colors()[x, y]
+
+    def tap(self, x=0, y=1):
+        self.engine.press(x, y)
+        self.engine.release(x, y)
+        self.idle()
+
+    def test_change_colour_and_back(self):
+        self.pad("once", ("text", "m"), ("color", "#FF0000"))
+        self.tap()
+        self.assertEqual(self.color(), "#ff0000")
+        self.tap()
+        self.assertEqual(self.color(), "#ff8000")
+        self.tap()
+        self.store.edit(lambda d: d["pages"][0]["pads"]["0,1"].update(color="#00ff00"))
+        self.assertEqual(self.color(), "#00ff00")       # editing the pad resets it
+        self.assertEqual(self.store.pads(0)["0,1"]["steps"][1]["value"], "#FF0000")
+
+    def test_light_modes(self):
+        self.assertEqual(light("#ff8000", "steady", 0, 1, 5), (255, 128, 0))
+        self.assertEqual(light("#ff8000", "blink", 0, 1, 0.2), (255, 128, 0))
+        self.assertEqual(light("#ff8000", "blink", 0, 1, 0.7), (0, 0, 0))
+        levels = [light("#ff0000", "pulse", 0, 1, i / 20)[0] for i in range(32)]
+        self.assertEqual((max(levels), min(levels)), (255, round(255 * 0.1)))
+        rainbow = [light("#ff0000", "rainbow", 0, 1, i / 20) for i in range(80)]
+        self.assertEqual(len(set(rainbow)), 80)
+        for part in zip(*rainbow):
+            self.assertEqual((min(part), max(part)), (0, 255))
+
+    def test_change_light_mode_and_back(self):
+        self.pad("once", ("text", "m"))
+        self.store.edit(lambda d: d["pages"][0]["pads"]["0,1"]["steps"].append(
+            {"type": "color", "value": "#ff8000", "effect": "pulse"}))
+        slot, pad = (0, 0, 1), self.store.pads(0)["0,1"]
+        self.tap()
+        self.assertEqual(self.engine.look(slot, pad), ("#ff8000", "pulse"))
+        self.assertTrue(until(lambda: self.color() != "#ff8000"))
+        self.tap()
+        self.assertEqual(self.engine.look(slot, pad), ("#ff8000", "steady"))
+
+    def test_colours_show_while_the_macro_runs(self):
+        self.pad("once", ("delay", 0.1), ("color", "#ff0000"), ("delay", 0.1),
+                 ("color", "#0000ff"), ("delay", 0.1), ("color", "normal"))
+        self.engine.press(0, 1)
+        self.assertEqual(self.color(), "#ffffff")
+        for color in ("#ff0000", "#0000ff", "#ff8000"):
+            self.assertTrue(until(lambda: self.color() == color), color)
+        self.idle()
+
     def test_missing_window_stops_the_macro(self):
         self.pad("once", ("window", "obs64.exe"), ("text", "secret"))
         self.engine.press(0, 1)
@@ -277,6 +328,9 @@ class Storage(Base):
     def test_rejects_bad_layouts(self):
         for pads in ({"9,9": {}}, {"8,0": {}}, {"0,1": {"color": "red"}},
                      {"0,1": {"steps": [{"type": "rm"}]}},
+                     {"0,1": {"steps": [{"type": "color", "value": "red"}]}},
+                     {"0,1": {"effect": "disco"}},
+                     {"0,1": {"steps": [{"type": "color", "value": "#ff0000", "effect": 1}]}},
                      {"0,1": {"steps": [{"type": "sound", "value": "a.wav", "volume": 101}]}},
                      {"0,1": {"mode": "hold", "steps": [{"type": "text", "value": "x"}]}}):
             with self.assertRaises(ValueError):
