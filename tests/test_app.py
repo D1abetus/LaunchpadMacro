@@ -285,6 +285,16 @@ class Macros(Base):
         self.tap()
         self.assertEqual(self.engine.look(slot, pad), ("#ff8000", "steady"))
 
+    def test_stop_all_resets_the_lights(self):
+        self.pad("once", ("color", "#ff0000"))
+        self.tap()
+        self.pad("toggle", ("color", "#0000ff"), ("delay", 5), x=1)
+        self.engine.press(1, 1)
+        self.assertTrue(until(lambda: self.color(1, 1) == "#0000ff"))
+        self.engine.stop_all()
+        self.idle()
+        self.assertEqual((self.color(), self.color(1, 1)), ("#ff8000", "#ff8000"))
+
     def test_colours_show_while_the_macro_runs(self):
         self.pad("once", ("delay", 0.1), ("color", "#ff0000"), ("delay", 0.1),
                  ("color", "#0000ff"), ("delay", 0.1), ("color", "normal"))

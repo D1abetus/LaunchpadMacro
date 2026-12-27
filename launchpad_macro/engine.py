@@ -81,10 +81,11 @@ class Engine:
             self.page = min(self.page, len(self.store.data["pages"]) - 1)
 
     def stop_all(self):
+        """Stop every macro and sound, and give all pads their own look back."""
         with self.lock:
-            runs = list(self.runs.values())
-        for run in runs:
-            run.stop.set()
+            for run in self.runs.values():
+                run.stop.set()
+            self._looks.clear()
         self.sounds.stop()
 
     def shutdown(self):
@@ -125,6 +126,8 @@ class Engine:
 
     def _recolor(self, run, color, effect):
         with self.lock:
+            if run.stop.is_set():
+                return
             now_color, now_effect = self.look(run.slot, run.pad)
             if color == "normal" or (color.lower(), effect) == (now_color.lower(), now_effect):
                 self._looks.pop(run.slot, None)     # a second press changes it back

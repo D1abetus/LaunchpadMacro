@@ -36,7 +36,7 @@ blink or rainbow (all colours).
 The "Change colour" step gives the pad another colour and light mode until its macro
 changes it again, you edit the pad or the app closes. If the pad already looks like that,
 it goes back to its own look, so a mute button can pulse red on one press and be normal on
-the next.
+the next. "Stop all macros" gives every pad its own look back.
 
 ## Activating a window
 

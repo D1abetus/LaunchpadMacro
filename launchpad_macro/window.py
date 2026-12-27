@@ -341,7 +341,8 @@ class Window(QMainWindow):
         self.device = QLabel()
         bar.addWidget(self.device, 1)
         bar.addWidget(button("Reconnect", self.controller.reconnect))
-        bar.addWidget(button("Stop all macros", self.engine.stop_all))
+        bar.addWidget(button("Stop all macros", self.engine.stop_all,
+                             "Also gives every pad its own colour and light mode back"))
         bar.addWidget(button("Export…", self.export_layout, "Save the whole layout to a file"))
         bar.addWidget(button("Import…", self.import_layout, "Replace the layout from a file"))
         bar.addWidget(button("Settings…", self.open_settings, "Choose where sounds come out"))
