@@ -317,45 +317,53 @@ class WindowTest(Base):
         w, start = self.window, self.store.pages
 
         def names():
-            return [w.profile.itemText(i) for i in range(w.profile.count())]
+            w.fill_profile_menu()
+            return [a.text() for a in w.profile_menu.actions() if a.isCheckable()]
+
+        def pick(text):
+            w.fill_profile_menu()
+            next(a for a in w.profile_menu.actions() if a.text() == text).trigger()
 
         def ask(answer, action, *args):
             with mock.patch("launchpad_macro.window.QInputDialog.getText",
                             return_value=(answer, True)):
                 action(*args)
-        self.assertFalse(w.delete_profile_action.isEnabled())
+        self.assertEqual(names(), ["Default"])
+        self.assertFalse(w.profile_menu.actions()[-1].isEnabled())      # Delete
         self.click_pad(0, 1)
         w.copy()
-        ask("Games", w.add_profile)
-        self.assertEqual((names(), w.profile.currentIndex()), (["Default", "Games"], 1))
+        ask("Games", pick, "New profile…")
+        self.assertEqual((names(), w.profile.text()), (["Default", "Games"], "Games"))
         self.assertIsNone(w.board.pads[1, 1].color)
         w.paste()                                       # pads can be copied across profiles
-        ask("Stream", w.add_profile, True)
+        ask("Stream", pick, "Duplicate…")
         self.assertEqual(self.store.pads(0)["0,1"]["label"], "Previous")
-        ask("Live", w.rename_profile)
+        ask("Live", pick, "Rename…")
         self.assertEqual(names(), ["Default", "Games", "Live"])
         if os.environ.get("SCREENSHOT"):
             QTest.qWait(100)
             w.grab().save(os.environ["SCREENSHOT"] + ".profiles.png")
+            w.profile_menu.popup(w.pos())
+            QTest.qWait(100)
+            w.profile_menu.grab().save(os.environ["SCREENSHOT"] + ".menu.png")
+            w.profile_menu.close()
         QTest.keyClicks(w.label, "x")                   # saved to the profile it was typed in
-        w.profile.setCurrentIndex(0)
-        w.profile.activated.emit(0)
+        pick("Default")
         self.assertEqual(self.store.pages, start)
         self.assertEqual(w.pad["label"], "Previous")
         self.assertEqual(open_pages({**self.store.data, "profile": 2})[0]["pads"]["0,1"]["label"],
                          "Previousx")
         w.undo()                                        # goes to where the change was made
-        self.assertEqual((w.profile.currentText(), w.pad["label"]), ("Live", "Previous"))
+        self.assertEqual((w.profile.text(), w.pad["label"]), ("Live", "Previous"))
         with mock.patch("launchpad_macro.window.QMessageBox.question",
                         return_value=QMessageBox.StandardButton.Yes):
-            w.delete_profile()
-        self.assertEqual((names(), w.profile.currentText()), (["Default", "Games"], "Games"))
+            pick("Delete")
+        self.assertEqual((names(), w.profile.text()), (["Default", "Games"], "Games"))
         w.undo()
-        self.assertEqual((names(), w.profile.currentText()), (["Default", "Games", "Live"], "Live"))
+        self.assertEqual((names(), w.profile.text()), (["Default", "Games", "Live"], "Live"))
         w.add_step("hotkey")
         w.fields[-1].setText("banana")
         w.pad["steps"][-1]["value"] = "banana"
-        w.profile.setCurrentIndex(0)
-        w.profile.activated.emit(0)                     # an edit that isn't valid keeps you here
-        self.assertEqual((w.profile.currentText(), self.store.data["profile"]), ("Live", 2))
+        pick("Default")                     # an edit that isn't valid keeps you here
+        self.assertEqual((w.profile.text(), self.store.data["profile"]), ("Live", 2))
         self.assertIn("banana", w.status.text())

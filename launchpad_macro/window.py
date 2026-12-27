@@ -51,6 +51,7 @@ QComboBox:focus, QDoubleSpinBox:focus { border-color: #f0a63a; }
 QPushButton:disabled, QToolButton:disabled { color: #69717d; }
 QPushButton:checked { border-color: #f0a63a; color: #f0a63a; }
 QComboBox QAbstractItemView, QMenu { background: #2a2e35; border: 1px solid #3a4049; }
+#profile { text-align: left; }
 QMenu::item { padding: 6px 22px; } QMenu::item:selected { background: #454c57; }
 #panel { background: #1f2227; border: 1px solid #343941; border-radius: 10px; }
 #panel QLabel { background: transparent; }
@@ -337,20 +338,20 @@ class Window(QMainWindow):
         outer.setContentsMargins(18, 14, 18, 18)
         outer.setSpacing(12)
 
+        top = QVBoxLayout()
+        top.setSpacing(4)
+        top.addWidget(QLabel("Profile", objectName="dim"))
         bar = QHBoxLayout()
-        self.profile = Combo(accessibleName="Profile",
-                             toolTip="Each profile has its own pages and pads")
-        self.profile.setMinimumWidth(130)
-        self.profile.activated.connect(self.open_profile)
+        bar.setSpacing(12)
+        top.addLayout(bar)
+        self.profile = QPushButton(objectName="profile", accessibleName="Profile",
+                                   toolTip="Each profile has its own pages and pads")
+        self.profile.setFixedWidth(180)
+        self.profile_menu = QMenu(self.profile)
+        self.profile_menu.setMinimumWidth(180)
+        self.profile_menu.aboutToShow.connect(self.fill_profile_menu)
+        self.profile.setMenu(self.profile_menu)
         bar.addWidget(self.profile)
-        menu_button = QPushButton("Profile")
-        menu = QMenu(menu_button)
-        self.new_profile_action = menu.addAction("New…", self.add_profile)
-        self.copy_profile_action = menu.addAction("Duplicate…", lambda: self.add_profile(True))
-        menu.addAction("Rename…", self.rename_profile)
-        self.delete_profile_action = menu.addAction("Delete", self.delete_profile)
-        menu_button.setMenu(menu)
-        bar.addWidget(menu_button)
         self.device = QLabel()
         self.device.setMinimumWidth(1)      # so its text doesn't limit how small the window gets
         bar.addWidget(self.device, 1)
@@ -360,7 +361,7 @@ class Window(QMainWindow):
         bar.addWidget(button("Export…", self.export_layout, "Save all profiles to a file"))
         bar.addWidget(button("Import…", self.import_layout, "Replace all profiles from a file"))
         bar.addWidget(button("Settings…", self.open_settings, "Choose where sounds come out"))
-        outer.addLayout(bar)
+        outer.addLayout(top)
 
         self.error = QFrame(objectName="error", visible=False)
         line = QHBoxLayout(self.error)
@@ -558,29 +559,43 @@ class Window(QMainWindow):
         self.engine.error = self.controller.error = self.store.warning = ""
 
     # --- profiles ---------------------------------------------------------
-    def show_profiles(self):
-        profiles = self.store.data["profiles"]
-        self.profile.clear()
-        for i, profile in enumerate(profiles):
-            self.profile.addItem(profile["name"] or f"Profile {i + 1}")
-        self.profile.setCurrentIndex(self.store.data["profile"])
-        for action in (self.new_profile_action, self.copy_profile_action):
-            action.setEnabled(len(profiles) < MAX_PROFILES)
-        self.delete_profile_action.setEnabled(len(profiles) > 1)
+    def profile_names(self):
+        return [p["name"] or f"Profile {i + 1}"
+                for i, p in enumerate(self.store.data["profiles"])]
+
+    def profile_name(self):
+        return self.profile_names()[self.store.data["profile"]]
+
+    def show_profile(self):
+        name = self.profile.fontMetrics().elidedText(
+            self.profile_name(), Qt.TextElideMode.ElideRight, 135)
+        self.profile.setText(name.replace("&", "&&"))
+
+    def fill_profile_menu(self):
+        menu, names = self.profile_menu, self.profile_names()
+        menu.clear()
+        for i, name in enumerate(names):
+            action = menu.addAction(name.replace("&", "&&"), lambda i=i: self.open_profile(i))
+            action.setCheckable(True)
+            action.setChecked(i == self.store.data["profile"])
+        menu.addSeparator()
+        room = len(names) < MAX_PROFILES
+        menu.addAction("New profile…", lambda: self.add_profile()).setEnabled(room)
+        menu.addAction("Duplicate…", lambda: self.add_profile(True)).setEnabled(room)
+        menu.addAction("Rename…", self.rename_profile)
+        menu.addAction("Delete", self.delete_profile).setEnabled(len(names) > 1)
 
     def change_profile(self, change, *args):
         if self.save() and self.attempt(self.engine.change_profile, change, *args):
             self.show_pages()
-        else:
-            self.show_profiles()    # the list goes back to the open profile
 
     def open_profile(self, index):
         if index != self.store.data["profile"]:
             self.change_profile(self.store.open_profile, index)
 
     def add_profile(self, duplicate=False):
-        text = f"{self.profile.currentText()} copy" if duplicate else \
-            f"Profile {self.profile.count() + 1}"
+        text = f"{self.profile_name()} copy" if duplicate else \
+            f"Profile {len(self.profile_names()) + 1}"
         name, ok = QInputDialog.getText(
             self, "Duplicate profile" if duplicate else "New profile", "Profile name:", text=text)
         if ok:
@@ -588,21 +603,21 @@ class Window(QMainWindow):
 
     def rename_profile(self):
         name, ok = QInputDialog.getText(self, "Rename profile", "Profile name:",
-                                        text=self.profile.currentText())
+                                        text=self.profile_name())
         if ok and self.attempt(self.store.rename_profile, name.strip()[:40]):
-            self.show_profiles()
+            self.show_profile()
 
     def delete_profile(self):
         answer = QMessageBox.question(
             self, "Delete profile",
-            f"Delete the profile “{self.profile.currentText()}” with all its pages and pads?")
+            f"Delete the profile “{self.profile_name()}” with all its pages and pads?")
         if answer == QMessageBox.StandardButton.Yes:
             self.change_profile(self.store.delete_profile)
 
     # --- pages ------------------------------------------------------------
     def show_pages(self):
         """Rebuild the tabs after the list of pages or the profile changed."""
-        self.show_profiles()
+        self.show_profile()
         self.engine.clamp_page()
         pages = self.store.pages
         self.tabs.blockSignals(True)
