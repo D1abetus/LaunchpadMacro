@@ -40,6 +40,10 @@ class WindowTest(Base):
     def click_pad(self, x, y):
         QTest.mouseClick(self.window.board.pads[x, y], Qt.MouseButton.LeftButton)
 
+    def tabs(self):
+        """Which page buttons are checked."""
+        return [b.isChecked() for b in self.window.tabs.buttons]
+
     def test_build_a_macro_and_press_it_on_the_launchpad(self):
         w = self.window
         self.controller.start()
@@ -89,10 +93,10 @@ class WindowTest(Base):
         self.assertEqual(self.store.pads(0)["7,7"]["label"], "Previous")
         w.copy()
         w.add_page()
-        self.assertEqual((self.engine.page, w.tabs.count(), w.tabs.currentIndex()), (1, 2, 1))
+        self.assertEqual((self.engine.page, self.tabs()), (1, [False, True]))
         self.click_pad(0, 1)
         w.paste()
-        w.tabs.setCurrentIndex(0)
+        w.tabs.buttons[0].click()
         self.assertEqual(self.engine.page, 0)
         self.assertEqual(self.store.pads(1)["0,1"]["label"], "Previous")
         self.assertNotIn("0,1", self.store.pads(0))
@@ -105,7 +109,7 @@ class WindowTest(Base):
         self.assertEqual(w.pad["mode"], "once")
         self.engine.set_page(1)     # as when a macro switches page
         QTest.qWait(120)
-        self.assertEqual(w.tabs.currentIndex(), 1)
+        self.assertEqual(self.tabs(), [False, True])
 
     def test_page_switch_from_a_pad_saves_the_edit_to_the_old_page(self):
         self.store.add_page("B")
@@ -245,7 +249,7 @@ class WindowTest(Base):
         w.swap((0, 1), (7, 7))
         w.add_page()
         w.undo()
-        self.assertEqual((w.tabs.count(), self.engine.page), (1, 0))
+        self.assertEqual((self.tabs(), self.engine.page), ([True], 0))
         w.undo()
         self.assertEqual(self.store.data, start)
         self.click_pad(0, 1)
@@ -483,3 +487,29 @@ class WindowTest(Base):
         with mock.patch(dialogs + "QFileDialog.getOpenFileName", return_value=("", "")):
             buttons["Import"].click()                   # cancelled
         self.assertEqual(dialog.status.text(), "")
+
+    def test_pages_wrap_onto_new_rows(self):
+        w = self.window
+
+        def rows():
+            QTest.qWait(50)
+            boxes = [b.geometry() for b in w.tabs.buttons]
+            self.assertTrue(all(w.tabs.rect().contains(box) for box in boxes))
+            self.assertFalse(any(a.intersects(b) for a in boxes for b in boxes if a is not b))
+            return len({box.y() for box in boxes})
+        self.assertEqual(rows(), 1)
+        for name in ("Music & sounds", "Streaming", "Games", "Work", "Lights", "A very " * 5):
+            self.store.add_page(name)
+        w.show_pages()
+        self.assertGreater(rows(), 1)
+        if os.environ.get("SCREENSHOT"):
+            w.grab().save(os.environ["SCREENSHOT"] + ".rows.png")
+        w.tabs.buttons[5].click()
+        self.assertEqual((self.engine.page, self.tabs().index(True)), (5, 5))
+        narrow = rows()
+        w.resize(2400, 900)
+        self.assertLess(rows(), narrow)
+        for _ in range(6):
+            self.store.delete_page(1)
+        w.show_pages()
+        self.assertEqual((rows(), self.tabs()), (1, [True]))

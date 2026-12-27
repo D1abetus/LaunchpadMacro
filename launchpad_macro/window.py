@@ -10,13 +10,13 @@ from PySide6.QtGui import QAction, QColor, QDrag, QIcon, QKeySequence, QPainter,
 from PySide6.QtWidgets import (
     QApplication, QColorDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
-    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSystemTrayIcon, QTabBar,
+    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSystemTrayIcon,
     QToolButton, QVBoxLayout, QWidget)
 
 from .layout import MAX_PAGES, MAX_PROFILES, clean_layout
 from .lights import light
 from .settings import SettingsDialog
-from .widgets import Combo
+from .widgets import Combo, PageTabs
 from .windows import STORE_HOST
 
 ICON = Path(__file__).with_name("icon.ico")
@@ -66,10 +66,6 @@ QSlider::groove:horizontal { background: #3a4049; height: 4px; border-radius: 2p
 QSlider::sub-page:horizontal { background: #f0a63a; height: 4px; border-radius: 2px; }
 QSlider::handle:horizontal { background: #eceef1; width: 14px; margin: -5px 0; border-radius: 7px; }
 QSlider::handle:horizontal:focus { background: #f0a63a; }
-QTabBar { background: transparent; }
-QTabBar::tab { background: #24272d; padding: 7px 16px; border: 1px solid #343941;
-    border-radius: 6px; margin-right: 6px; }
-QTabBar::tab:selected { border-color: #f0a63a; color: #f0a63a; }
 """
 
 _K = Qt.Key
@@ -384,14 +380,14 @@ class Window(QMainWindow):
 
         left = QVBoxLayout()
         pages = QHBoxLayout()
-        self.tabs = QTabBar(drawBase=False, expanding=False)
-        self.tabs.currentChanged.connect(self.open_page)
+        self.tabs = PageTabs()
+        self.tabs.chosen.connect(self.open_page)
         pages.addWidget(self.tabs, 1)
         self.add_page_button = button("+ Page", self.add_page)
         self.delete_page_button = button("Delete", self.delete_page, "Delete this page")
-        pages.addWidget(self.add_page_button)
-        pages.addWidget(button("Rename", self.rename_page, "Rename this page"))
-        pages.addWidget(self.delete_page_button)
+        rename = button("Rename", self.rename_page, "Rename this page")
+        for b in (self.add_page_button, rename, self.delete_page_button):
+            pages.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
         left.addLayout(pages)
         self.board = Board()
         for pad in self.board.pads.values():
@@ -541,9 +537,7 @@ class Window(QMainWindow):
         if page != self.page_shown:
             self.save()
             self.page_shown = page
-            self.tabs.blockSignals(True)
-            self.tabs.setCurrentIndex(page)
-            self.tabs.blockSignals(False)
+            self.tabs.set_current(page)
             self.select(self.selected)
         pads, now = self.store.pads(page), time.monotonic()
         for (x, y), widget in self.board.pads.items():
@@ -633,19 +627,14 @@ class Window(QMainWindow):
         self.show_profile()
         self.engine.clamp_page()
         pages = self.store.pages
-        self.tabs.blockSignals(True)
-        while self.tabs.count():
-            self.tabs.removeTab(0)
-        for i, page in enumerate(pages):
-            self.tabs.addTab((page["name"] or f"Page {i + 1}").replace("&", "&&"))
-        self.tabs.blockSignals(False)
+        self.tabs.set_names([page["name"] or f"Page {i + 1}" for i, page in enumerate(pages)])
         self.add_page_button.setEnabled(len(pages) < MAX_PAGES)
         self.delete_page_button.setEnabled(len(pages) > 1)
         self.page_shown = None
         self.tick()
 
     def open_page(self, index):
-        if index >= 0 and self.save():
+        if self.save():
             self.engine.set_page(index)
         self.page_shown = None
         self.tick()
