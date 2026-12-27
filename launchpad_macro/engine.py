@@ -38,6 +38,7 @@ class Engine:
         self.store, self.keys = store, keys
         self.sounds, self.desktop, self.opener = sounds, desktop, opener
         self.page = 0
+        self.stealth = False    # keeps the Launchpad dark while the pads still work
         self.error = ""
         self.lock = threading.RLock()
         self.runs = {}      # (page, x, y) -> Run
@@ -120,12 +121,14 @@ class Engine:
     def is_live(self, slot):
         """True if the pad should be lit as running."""
         run = self.runs.get(slot)
-        return run is not None and not run.recolored
+        return run is not None and not run.recolored and self.look(slot, run.pad)[1] != "off"
 
     def colors(self):
         """Colour of every lit pad on the current page."""
         now = time.monotonic()
         with self.lock:
+            if self.stealth:
+                return {}
             colors = {}
             for key, pad in self.store.pads(self.page).items():
                 x, y = map(int, key.split(","))
@@ -133,6 +136,10 @@ class Engine:
                 colors[x, y] = RUNNING_COLOR if self.is_live(slot) else light(
                     *self.look(slot, pad), x, y, now)
             return colors
+
+    def toggle_stealth(self):
+        with self.lock:
+            self.stealth = not self.stealth
 
     def _recolor(self, run, color, effect):
         with self.lock:
@@ -217,6 +224,8 @@ class Engine:
             run.stop.wait(value)
         elif kind == "color":
             self._recolor(run, value, step["effect"])
+        elif kind == "stealth":
+            self.toggle_stealth()
         elif kind == "page":
             self.set_page(value)
 

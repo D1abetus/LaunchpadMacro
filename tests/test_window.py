@@ -367,3 +367,37 @@ class WindowTest(Base):
         pick("Default")                     # an edit that isn't valid keeps you here
         self.assertEqual((w.profile.text(), self.store.data["profile"]), ("Live", 2))
         self.assertIn("banana", w.status.text())
+
+    def test_stealth(self):
+        w = self.window
+        self.controller.start()
+        self.addCleanup(self.controller.close)
+
+        def lit():
+            """Pads whose latest colour isn't black, from the messages sent."""
+            leds = {}
+            for m in list(self.midi.sent):
+                if m[0] == 0xF0 and len(m) == 13:
+                    leds[m[8]] = any(m[9:12])
+            return sum(leds.values())
+        pads = len(self.store.pads(0))
+        self.assertTrue(until(lambda: lit() == pads))
+        w.stealth.click()
+        self.assertTrue(until(lambda: lit() == 0))
+        w.tick()
+        self.assertTrue(w.stealth.isChecked())
+        self.assertEqual(w.board.pads[0, 1].color, "#8b5cf6")   # still shown in the app
+        self.click_pad(0, 6)
+        w.add_step("stealth")
+        self.assertTrue(w.save())
+        w.change("effect", "off")
+        self.assertTrue(w.save())
+        if os.environ.get("SCREENSHOT"):
+            w.tick()
+            QTest.qWait(100)
+            w.grab().save(os.environ["SCREENSHOT"] + ".stealth.png")
+        self.engine.press(0, 6)
+        self.engine.release(0, 6)
+        self.assertTrue(until(lambda: lit() == pads))
+        w.tick()
+        self.assertFalse(w.stealth.isChecked())

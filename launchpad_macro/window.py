@@ -23,8 +23,9 @@ ICON = Path(__file__).with_name("icon.ico")
 STEPS = {"hotkey": "Hotkey", "text": "Type text", "open": "Open", "window": "Activate window",
          "sound": "Play sound",
          "stop_sounds": "Stop sounds", "mouse": "Mouse", "delay": "Wait",
-         "color": "Change colour", "page": "Go to page"}
-EFFECTS = {"steady": "Steady", "pulse": "Pulse", "blink": "Blink", "rainbow": "Rainbow"}
+         "color": "Change colour", "stealth": "Stealth", "page": "Go to page"}
+EFFECTS = {"steady": "Steady", "pulse": "Pulse", "blink": "Blink", "rainbow": "Rainbow",
+           "off": "Off"}
 MODES = {"once": "Run once (press again to stop early)",
          "hold": "Hold the keys down while the pad is held",
          "repeat": "Repeat while the pad is held",
@@ -132,7 +133,8 @@ class Pad(QWidget):
         box = QRectF((self.width() - size) / 2, (self.height() - size) / 2, size, size)
         color = QColor("#ffffff" if self.live else self.color or "#30343b")
         radius = size / 2 if self.round else 7
-        p.setPen(Qt.PenStyle.NoPen)
+        # A dark pad needs an edge to be seen on the dark board.
+        p.setPen(QColor("#3a4049") if color.value() < 40 else Qt.PenStyle.NoPen)
         p.setBrush(color)
         p.drawRoundedRect(box, radius, radius)
         if self.selected or self.target or self.hasFocus():
@@ -356,6 +358,10 @@ class Window(QMainWindow):
         self.device.setMinimumWidth(1)      # so its text doesn't limit how small the window gets
         bar.addWidget(self.device, 1)
         bar.addWidget(button("Reconnect", self.controller.reconnect))
+        self.stealth = button("Stealth", self.engine.toggle_stealth,
+                              "Turns off all lights on the Launchpad. The pads still work.")
+        self.stealth.setCheckable(True)
+        bar.addWidget(self.stealth)
         bar.addWidget(button("Stop all macros", self.engine.stop_all,
                              "Also gives every pad its own colour and light mode back"))
         bar.addWidget(button("Export…", self.export_layout, "Save all profiles to a file"))
@@ -544,9 +550,10 @@ class Window(QMainWindow):
             color = "#%02x%02x%02x" % light(*engine.look((page, x, y), pad), x, y, now) \
                 if pad else None
             widget.show_pad(pad, color, (x, y) in live, here)
+        self.stealth.setChecked(engine.stealth)
         model = controller.model
         self.device.setText(f"Connected: {model.name}" if model else
-                            "No Launchpad found. Plug it in and it connects by itself.")
+                            "No Launchpad found. Plug it in to connect.")
         self.device.setStyleSheet("color: #74d99f;" if model else "color: #a0a7b1;")
         problem = engine.error or controller.error or self.store.warning
         self.error_text.setText(problem)
@@ -782,6 +789,10 @@ class Window(QMainWindow):
             if kind == "sound":
                 box.addLayout(self._volume_row(step))
             return edit
+        if kind == "stealth":
+            box.addWidget(QLabel("Turns all lights off, or back on.", objectName="dim",
+                                 wordWrap=True))
+            return None
         if kind == "color":
             return self._color_field(step, put, box)
         if kind == "window":
@@ -829,12 +840,12 @@ class Window(QMainWindow):
 
         def set_effect(effect):
             step["effect"] = effect
-            pick.setEnabled(effect != "rainbow")
+            pick.setEnabled(effect not in ("rainbow", "off"))
             self.touch()
         effects = combo(EFFECTS, step["effect"], set_effect)
         effects.setAccessibleName("Light mode")
         effects.setVisible(value != "normal")
-        pick.setEnabled(value == "normal" or step["effect"] != "rainbow")
+        pick.setEnabled(value == "normal" or step["effect"] not in ("rainbow", "off"))
         box.addWidget(effects)
         note = QLabel("If the pad already looks like this, it changes back.",
                       objectName="dim", wordWrap=True)
@@ -921,7 +932,7 @@ class Window(QMainWindow):
 
     def add_step(self, kind):
         step = {"type": kind}
-        if kind != "stop_sounds":
+        if kind not in ("stop_sounds", "stealth"):
             step["value"] = {"delay": 0.5, "mouse": "left", "page": 0, "color": "#ef4444"}.get(kind, "")
         if kind == "sound":
             step["volume"] = 100

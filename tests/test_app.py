@@ -296,6 +296,25 @@ class Macros(Base):
         self.idle()
         self.assertEqual((self.color(), self.color(1, 1)), ("#ff8000", "#ff8000"))
 
+    def test_stealth_step(self):
+        self.pad("once", ("text", "a"))
+        self.store.edit(lambda d: open_pages(d)[0]["pads"]["0,1"]["steps"].append(
+            {"type": "stealth"}))
+        self.tap()
+        self.assertEqual(self.engine.colors(), {})
+        self.tap()                                      # the pad works in the dark
+        self.assertEqual(self.color(), "#ff8000")
+        self.assertEqual(self.keys.log, [("type", "a")] * 2)
+
+    def test_light_off_stays_dark_while_running(self):
+        self.pad("toggle", ("delay", 5))
+        self.store.edit(lambda d: open_pages(d)[0]["pads"]["0,1"].update(effect="off"))
+        self.engine.press(0, 1)
+        self.assertTrue(self.engine.runs)
+        self.assertEqual(self.color(), "#000000")
+        self.engine.stop_all()
+        self.idle()
+
     def test_colours_show_while_the_macro_runs(self):
         self.pad("once", ("delay", 0.1), ("color", "#ff0000"), ("delay", 0.1),
                  ("color", "#0000ff"), ("delay", 0.1), ("color", "normal"))

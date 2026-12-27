@@ -38,12 +38,18 @@ work on the text.
 ## Colours and light modes
 
 Each pad has a colour and, in the menu next to the colours, a light mode: steady, pulse,
-blink or rainbow (all colours).
+blink, rainbow (all colours) or off.
 
 The "Change colour" step gives the pad another colour and light mode until its macro
 changes it again, you edit the pad or the app closes. If the pad already looks like that,
 it goes back to its own look, so a mute button can pulse red on one press and be normal on
 the next. "Stop all macros" gives every pad its own look back.
+
+## Stealth
+
+**Stealth** in the top bar turns off all lights on the Launchpad, while the pads keep
+working. Press it again to turn them back on. The "Stealth" step does the same from a pad.
+The lights are always on when the app starts.
 
 ## Activating a window
 

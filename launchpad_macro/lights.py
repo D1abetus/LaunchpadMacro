@@ -14,7 +14,7 @@ def light(color, effect, x, y, now):
     if effect == "rainbow":     # the colours move across the pads
         hue = (now / RAINBOW_TIME - (x + y) / 18) % 1
         return tuple(round(255 * part) for part in colorsys.hsv_to_rgb(hue, 1, 1))
-    level = 1
+    level = 0 if effect == "off" else 1
     if effect == "pulse":
         level = 0.55 + 0.45 * math.cos(2 * math.pi * now / PULSE_TIME)
     elif effect == "blink":

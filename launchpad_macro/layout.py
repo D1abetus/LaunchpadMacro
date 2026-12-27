@@ -10,10 +10,10 @@ from pathlib import Path
 from .keys import parse_hotkey
 
 MODES = ("once", "hold", "repeat", "toggle")
-EFFECTS = ("steady", "pulse", "blink", "rainbow")
+EFFECTS = ("steady", "pulse", "blink", "rainbow", "off")
 MOUSE = ("left", "right", "middle", "double", "scroll_up", "scroll_down")
 STEP_TYPES = ("hotkey", "text", "open", "sound", "stop_sounds", "mouse", "delay", "page",
-              "window", "color")
+              "window", "color", "stealth")
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_PAGES = 16
 MAX_PROFILES = 16
@@ -46,7 +46,7 @@ def clean_step(step):
     if kind not in STEP_TYPES:
         raise ValueError(f"Unknown step: {kind!r}")
     value = step.get("value", "")
-    if kind == "stop_sounds":
+    if kind in ("stop_sounds", "stealth"):
         return {"type": kind}
     if kind == "delay":
         try:
